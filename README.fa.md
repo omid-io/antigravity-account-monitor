@@ -60,19 +60,19 @@
 
 ### روش ۱: اجرای یک‌خطی با npx (پیشنهادی — بدون نیاز به کلون)
 
-نصب و اتصال مستقیم به آنتی‌گرویتی (از طریق نام پکیج ثبت‌شده در npm: `antigravity-account-switcher`) تنها با یک دستور:
+نصب و اتصال مستقیم به آنتی‌گرویتی تنها با یک دستور:
 ```powershell
-npx antigravity-account-switcher install
+npx antigravity-account-monitor install
 ```
 
 جهت به‌روزرسانی به آخرین نسخه منتشرشده:
 ```powershell
-npx antigravity-account-switcher update
+npx antigravity-account-monitor update
 ```
 
 بررسی وضعیت اتصال سایدکار و سلامت اکانت‌ها:
 ```powershell
-npx antigravity-account-switcher status
+npx antigravity-account-monitor status
 ```
 
 ### روش ۲: نصب از سورس‌کد گیت‌هاب
@@ -106,18 +106,18 @@ npm run uninstall-plugin
 
 ## 💻 دستورات CLI
 
-دستورات را می‌توانید با `npx antigravity-account-switcher <دستور>` اجرا کنید:
+دستورات را می‌توانید با `npx antigravity-account-monitor <دستور>` اجرا کنید:
 
 | دستور | شرح عملکرد |
 | :--- | :--- |
-| `npx antigravity-account-switcher list` | لیست تمام پروفایل‌های ذخیره شده و وضعیت سهمیه‌ها |
-| `npx antigravity-account-switcher switch <email>` | سوئیچ به اکانت مورد نظر بر اساس ایمیل یا شناسه |
-| `npx antigravity-account-switcher snapshot "Work"` | ذخیره اسنپ‌شات سشن فعلی با برچسب دلخواه |
-| `npx antigravity-account-switcher status` | وضعیت اتصال سایدکار، نسخه نصب‌شده و تعداد اکانت‌ها |
-| `npx antigravity-account-switcher logs 100` | نمایش ۱۰۰ خط آخر لاگ‌های سایدکار |
-| `npx antigravity-account-switcher check-update` | بررسی انتشار نسخه جدیدتر در npm و گیت‌هاب |
-| `npx antigravity-account-switcher start` | اجرای دستی سرویس سایدکار |
-| `npx antigravity-account-switcher uninstall` | حذف نصب افزونه از آنتی‌گرویتی |
+| `npx antigravity-account-monitor list` | لیست تمام پروفایل‌های ذخیره شده و وضعیت سهمیه‌ها |
+| `npx antigravity-account-monitor switch <email>` | سوئیچ به اکانت مورد نظر بر اساس ایمیل یا شناسه |
+| `npx antigravity-account-monitor snapshot "Work"` | ذخیره اسنپ‌شات سشن فعلی با برچسب دلخواه |
+| `npx antigravity-account-monitor status` | وضعیت اتصال سایدکار، نسخه نصب‌شده و تعداد اکانت‌ها |
+| `npx antigravity-account-monitor logs 100` | نمایش ۱۰۰ خط آخر لاگ‌های سایدکار |
+| `npx antigravity-account-monitor check-update` | بررسی انتشار نسخه جدیدتر در npm و گیت‌هاب |
+| `npx antigravity-account-monitor start` | اجرای دستی سرویس سایدکار |
+| `npx antigravity-account-monitor uninstall` | حذف نصب افزونه از آنتی‌گرویتی |
 
 ---
 

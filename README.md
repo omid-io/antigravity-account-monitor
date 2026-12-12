@@ -76,19 +76,19 @@ irm https://raw.githubusercontent.com/omid-io/antigravity-account-monitor/master
 
 ### Option 2: 1-Line npm / npx (Zero Clone Needed)
 
-Install via npm registry (legacy package name `antigravity-account-switcher`) with a single command:
+Install via npm registry with a single command:
 ```powershell
-npx antigravity-account-switcher install
+npx antigravity-account-monitor install
 ```
 
 To update to the latest release with live hot-reload:
 ```powershell
-npx antigravity-account-switcher update
+npx antigravity-account-monitor update
 ```
 
 Check system status and live account health:
 ```powershell
-npx antigravity-account-switcher status
+npx antigravity-account-monitor status
 ```
 
 ### Option 3: Install from source
@@ -131,19 +131,19 @@ npm run uninstall-plugin
 
 ## CLI reference
 
-Run commands via `npx antigravity-account-switcher <command>` (or `node bin/cli.js <command>` when working in the cloned repo):
+Run commands via `npx antigravity-account-monitor <command>` (or `node bin/cli.js <command>` when working in the cloned repo):
 
 | Command | Description |
 | --- | --- |
-| `npx antigravity-account-switcher list` | List saved profiles and their available quota snapshots. |
-| `npx antigravity-account-switcher switch <email-or-id>` | Switch to a saved profile. |
-| `npx antigravity-account-switcher snapshot "Work Account"` | Save or update a snapshot of the current session with a label. |
-| `npx antigravity-account-switcher status` | Show the sidecar connection, installed version, and vault account count. |
-| `npx antigravity-account-switcher logs 100` | Print the most recent 100 log lines. |
-| `npx antigravity-account-switcher check-update` | Check the configured update sources for a newer version. |
-| `npx antigravity-account-switcher start` | Start the sidecar manually. |
-| `npx antigravity-account-switcher uninstall` | Remove the installed plugin. |
-| `npx antigravity-account-switcher --help` | Show CLI help. |
+| `npx antigravity-account-monitor list` | List saved profiles and their available quota snapshots. |
+| `npx antigravity-account-monitor switch <email-or-id>` | Switch to a saved profile. |
+| `npx antigravity-account-monitor snapshot "Work Account"` | Save or update a snapshot of the current session with a label. |
+| `npx antigravity-account-monitor status` | Show the sidecar connection, installed version, and vault account count. |
+| `npx antigravity-account-monitor logs 100` | Print the most recent 100 log lines. |
+| `npx antigravity-account-monitor check-update` | Check the configured update sources for a newer version. |
+| `npx antigravity-account-monitor start` | Start the sidecar manually. |
+| `npx antigravity-account-monitor uninstall` | Remove the installed plugin. |
+| `npx antigravity-account-monitor --help` | Show CLI help. |
 
 If the sidecar is offline when `switch` is run, the CLI can update the saved Windows credential, but Antigravity may need a manual restart or reload before the change is reflected in the UI.
 
@@ -181,13 +181,13 @@ The app's version checker may contact the npm registry and GitHub to check for u
 ## Troubleshooting
 
 **The account control does not appear**  
-Reload or restart Antigravity, then run `npx antigravity-account-switcher status` (or `node bin/cli.js status`). The CDP bridge looks for `%APPDATA%\Antigravity\DevToolsActivePort`; if Antigravity does not expose that file, live UI injection and reload features may be unavailable.
+Reload or restart Antigravity, then run `npx antigravity-account-monitor status` (or `node bin/cli.js status`). The CDP bridge looks for `%APPDATA%\Antigravity\DevToolsActivePort`; if Antigravity does not expose that file, live UI injection and reload features may be unavailable.
 
 **Quota values look stale or unavailable**  
 Open the panel while Antigravity is running to refresh the active account from the local Language Server. Inactive accounts update automatically offline once their stored UTC reset timestamps elapse.
 
 **The CLI changed the credential but the UI still shows the old account**  
-Check that the sidecar is online with `npx antigravity-account-switcher status`. If the CDP connection is unavailable, restart or reload Antigravity manually after switching.
+Check that the sidecar is online with `npx antigravity-account-monitor status`. If the CDP connection is unavailable, restart or reload Antigravity manually after switching.
 
 ## Development
 

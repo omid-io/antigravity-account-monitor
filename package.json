@@ -1,11 +1,12 @@
 {
-  "name": "antigravity-account-switcher",
+  "name": "antigravity-account-monitor",
   "version": "1.4.0",
   "description": "Antigravity Account Monitor — Live Quota Tracker, Offline Reset Countdowns & Official/Optional Account Switching for Google Antigravity",
   "main": "src/sidecar/index.js",
   "bin": {
-    "antigravity-switcher": "bin/cli.js",
-    "antigravity-account-switcher": "bin/cli.js"
+    "antigravity-monitor": "bin/cli.js",
+    "antigravity-account-monitor": "bin/cli.js",
+    "antigravity-switcher": "bin/cli.js"
   },
   "files": [
     "bin",

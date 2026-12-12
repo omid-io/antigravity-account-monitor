@@ -7,7 +7,7 @@ const __dirname = path.dirname(__filename);
 const PKG_PATH = path.join(__dirname, '..', '..', 'package.json');
 
 const GITHUB_REPO = 'omid-io/antigravity-account-monitor';
-const NPM_PACKAGE = 'antigravity-account-switcher';
+const NPM_PACKAGE = 'antigravity-account-monitor';
 
 let cachedCheck = null;
 let lastCheckTime = 0;
