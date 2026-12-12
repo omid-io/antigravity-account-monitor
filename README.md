@@ -1,8 +1,8 @@
 <div align="center">
-  <img src="assets/banner.webp" alt="Antigravity Account Switcher — Switch accounts. Stay in flow." width="100%" />
+  <img src="assets/banner.webp" alt="Antigravity Account Monitor — Track quotas. Switch cleanly." width="100%" />
   <br />
-  <h1>Antigravity Account Switcher</h1>
-  <p><strong>Manage multiple Google accounts from inside Google Antigravity.</strong></p>
+  <h1>Antigravity Account Monitor</h1>
+  <p><strong>Track live quotas, offline reset countdowns, and switch Google accounts cleanly inside Google Antigravity.</strong></p>
   <p>
     <strong>English</strong> · <a href="README.fa.md">فارسی</a>
   </p>
@@ -25,14 +25,18 @@
 
 ## What it does
 
-**Antigravity Account Switcher** is a Windows-focused account manager for Google Antigravity Desktop. It adds an in-app account panel, keeps local snapshots of the Google sessions you choose to save, and lets you switch the active account without juggling separate launcher windows.
+**Antigravity Account Monitor** is a Windows-focused in-app quota monitor and account assistant for Google Antigravity Desktop (`2.38+ / 2.40+`).
+
+By default (**Monitor Mode**), it **never reads, copies, or swaps OAuth tokens**. It displays live 5-hour and weekly quotas for your active account from Antigravity's local Language Server, computes standby accounts' reset countdowns **100% offline**, and provides one-click **`+ Add`** / **`⇄ Switch`** buttons that trigger Antigravity's official `AuthLogout` and open Google Sign-In in your browser.
+
+For users who want 1-click in-app switching without opening Chrome, an **optional `Instant Swap` toggle** (off by default) can be enabled in the footer after a clear notice.
 
 <div align="center">
-  <img src="assets/preview.webp" alt="Antigravity Account Switcher - In-App Glassmorphic Modal & Quota Dashboard" width="85%" style="max-width: 720px;" />
-  <p><em>In-app glassmorphic modal with real-time quota telemetry, countdown timers, and 1-click account swap.</em></p>
+  <img src="assets/preview.webp" alt="Antigravity Account Monitor - In-App Glassmorphic Modal & Quota Dashboard" width="85%" style="max-width: 720px;" />
+  <p><em>In-app glassmorphic monitor with live active quota telemetry, offline reset countdowns, official Add/Switch buttons, and optional Instant Swap toggle.</em></p>
 </div>
 
-A lightweight Node.js sidecar connects to the Antigravity renderer through the Chrome DevTools Protocol (CDP). It coordinates the local account vault, reads quota information exposed by Antigravity's local Language Server, and can optionally react to quota-exhaustion signals.
+A lightweight Node.js sidecar connects to the Antigravity renderer through the ASAR Bootloader / Chrome DevTools Protocol (CDP), queries quota only for the currently active account via Antigravity's local Language Server (`authBootstrap` on `v2.40+`), and stores only non-sensitive profile metadata in Monitor Mode.
 
 > [!IMPORTANT]
 > The current implementation targets **Windows**. It reads and writes the Antigravity credential in **Windows Credential Manager** and uses Antigravity paths under `%APPDATA%`. macOS and Linux are not currently supported by this codebase.
@@ -41,13 +45,13 @@ A lightweight Node.js sidecar connects to the Antigravity renderer through the C
 
 | Feature | What you get |
 | --- | --- |
-| **In-app account panel** | An account launcher and dashboard injected into the Antigravity desktop renderer. |
-| **Local account vault** | Save session snapshots, keep multiple account profiles, and rename or remove saved profiles. |
-| **Confirmed account switching** | Select a saved account, confirm the change, update the local credential, and request a Language Server restart and renderer reload when CDP is available. |
-| **Quota overview** | View the available 5-hour and weekly quota buckets, plan information, and live offline reset countdowns. |
-| **Offline reset & countdowns** | Inactive accounts are never polled externally; their remaining percentages and reset timestamps are tracked locally and automatically refill to 100% once the stored UTC reset time passes. |
-| **CLI** | List accounts, switch by email or ID, snapshot the current session, inspect status, view logs, and check for updates. |
-| **No model-traffic proxy** | The project does not implement a third-party proxy for model requests; quota reads use Antigravity's local Language Server interface exclusively for the active account. |
+| **In-app monitor panel** | A compact quota dashboard injected into the Antigravity desktop sidebar opposite **Settings**. |
+| **Zero-token Monitor Mode (Default)** | Stores only account emails, plan names, and UTC reset timestamps—zero OAuth tokens read or saved. |
+| **Official `+ Add` / `⇄ Switch`** | Triggers Antigravity's official `AuthLogout` and auto-clicks **Continue with Google** so you sign in normally in Chrome (with `login_hint` support). |
+| **Optional `Instant Swap` toggle** | Off by default. When explicitly enabled by the user, saves DPAPI-encrypted local session snapshots for 1-click in-app switching (`gemini:antigravity-unified` on `v2.40+`). |
+| **Offline reset & countdowns** | Inactive accounts are never polled externally; their remaining percentages and reset timestamps are tracked locally and automatically refill to `100%` once the stored UTC reset time passes. |
+| **CLI** | List accounts, inspect status, view logs, and check for updates. |
+| **No model-traffic proxy** | Does not proxy or intercept model requests; quota reads use Antigravity's local Language Server interface exclusively for the active account. |
 
 ### A note about quota data
 
@@ -116,14 +120,14 @@ To remove the installed plugin later:
 npm run uninstall-plugin
 ```
 
-## Using the switcher
+## Using the monitor
 
-1. Open Antigravity and locate the circular account-switcher control in the sidebar area (positioned directly opposite the **Settings** gear icon).
-2. Open the panel to review the active account (automatically updated from local Language Server) and saved profiles (tracked offline with live countdowns).
-3. Choose **Add Account** to snapshot the current session and start the Google sign-in flow for another account. Complete sign-in inside Antigravity.
-4. To change accounts, select a saved profile and confirm the switch. The sidecar captures the outgoing account's latest quota locally, swaps the OS keyring session, restarts the Language Server, and reloads the renderer. If the target session is missing or expired, it automatically redirects to the Antigravity login flow so you can re-authenticate seamlessly.
+1. Open Antigravity and locate the circular **Account Monitor** control in the sidebar area (opposite the **Settings** gear icon).
+2. Open the panel to view your active account's live 5-hour/weekly quota and offline reset countdowns for standby accounts.
+3. Click **`+ Add`** or **`⇄ Switch`** in the footer to trigger an official `AuthLogout` and open Google Sign-In in Chrome. Once signed in, the monitor automatically detects and tracks the new active account—even if you sign out/in manually from Antigravity Settings.
+4. *(Optional)* Toggle **`Instant Swap`** in the footer if you prefer 1-click in-app switching using DPAPI-encrypted local session snapshots. Per-card **`Switch`** buttons appear only while `Instant Swap` is enabled.
 
-> **One active account at a time:** this project switches the active session in one Antigravity installation. It does not run multiple isolated Antigravity sessions concurrently or combine account quotas.
+> **One active account at a time:** this tool monitors and switches the active session in one Antigravity installation. It does not run concurrent sessions or pool account quotas.
 
 ## CLI reference
 
@@ -165,9 +169,9 @@ The sidecar exposes its local API on `127.0.0.1:51444`. The CDP bridge discovers
 
 | Data | Location |
 | --- | --- |
-| Profile index | `~/.gemini/antigravity-switcher/vault/profiles.json` |
-| Saved session snapshots | `~/.gemini/antigravity-switcher/vault/sessions/` |
-| Active Antigravity credential | OS Keyring (`LegacyGeneric:target=gemini:antigravity` on Windows, `gemini:antigravity` on macOS Keychain / Linux Secret Service) |
+| Profile index & settings | `~/.gemini/antigravity-switcher/vault/profiles.json` & `settings.json` |
+| Saved session snapshots *(only when Instant Swap is enabled)* | `~/.gemini/antigravity-switcher/vault/sessions/` |
+| Active Antigravity credential *(read/written only when Instant Swap is enabled)* | OS Keyring (`LegacyGeneric:target=gemini:antigravity-unified` on `v2.40+` / `gemini:antigravity` on older versions) |
 | Active account email metadata | `%APPDATA%\Antigravity\app_storage.json` (Windows), `~/Library/Application Support/Antigravity/app_storage.json` (macOS), `~/.config/Antigravity/app_storage.json` (Linux) |
 
 Keep your Windows user account and device protected. Do not commit, upload, or share the vault, session JSON files, or diagnostic logs without reviewing them for sensitive account information. The project does not claim to make account switching policy-proof or risk-free; use accounts you own and follow the terms that apply to your Google and Antigravity accounts.

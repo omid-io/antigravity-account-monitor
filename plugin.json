@@ -1,6 +1,6 @@
 {
   "name": "antigravity-account-switcher",
-  "displayName": "Antigravity Account Switcher",
-  "description": "Multi-Account & Live Quota Switcher for Antigravity 2.0 with sidebar integration and 1-click swap.",
+  "displayName": "Antigravity Account Monitor",
+  "description": "Live Quota Monitor, Offline Reset Countdowns & Optional 1-Click Account Switching for Antigravity.",
   "logo": "assets/logo.png"
 }

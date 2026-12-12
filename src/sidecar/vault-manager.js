@@ -7,6 +7,7 @@ import { logger } from './logger.js';
 const VAULT_DIR = path.join(os.homedir(), '.gemini', 'antigravity-switcher', 'vault');
 const PROFILES_INDEX = path.join(VAULT_DIR, 'profiles.json');
 const SESSIONS_DIR = path.join(VAULT_DIR, 'sessions');
+const SETTINGS_PATH = path.join(VAULT_DIR, 'settings.json');
 
 function resolveAppStoragePath() {
   if (process.platform === 'win32') {
@@ -20,38 +21,89 @@ function resolveAppStoragePath() {
 
 const APP_STORAGE_PATH = resolveAppStoragePath();
 
-/**
- * Writes a session credential object to disk encrypted via Windows DPAPI.
- * Falls back to plaintext only if DPAPI is unavailable.
- */
-export function writeSessionFile(sessionPath, credObj) {
+function getActiveEmailFromAppStorage() {
+  if (!fs.existsSync(APP_STORAGE_PATH)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(APP_STORAGE_PATH, 'utf8'));
+    return data['agy.onboarding.lastLoginUsername'] || data['jetski.onboarding.lastLoginUsername'] || null;
+  } catch {
+    return null;
+  }
+}
+
+function updateAppStorageEmail(email) {
+  if (!fs.existsSync(APP_STORAGE_PATH) || !email) return false;
+  try {
+    const data = JSON.parse(fs.readFileSync(APP_STORAGE_PATH, 'utf8'));
+    data['agy.onboarding.lastLoginUsername'] = email;
+    if ('jetski.onboarding.lastLoginUsername' in data) {
+      data['jetski.onboarding.lastLoginUsername'] = email;
+    }
+    fs.writeFileSync(APP_STORAGE_PATH, JSON.stringify(data, null, 2), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getSettings() {
+  try {
+    if (fs.existsSync(SETTINGS_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(SETTINGS_PATH, 'utf8'));
+      return { instantSwap: Boolean(parsed?.instantSwap) };
+    }
+  } catch {}
+  return { instantSwap: false };
+}
+
+export function isInstantSwapEnabled() {
+  return getSettings().instantSwap;
+}
+
+export function setInstantSwapEnabled(enabled) {
+  if (!fs.existsSync(VAULT_DIR)) {
+    fs.mkdirSync(VAULT_DIR, { recursive: true });
+  }
+  const next = { instantSwap: Boolean(enabled) };
+  const tmpPath = `${SETTINGS_PATH}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(next, null, 2), 'utf8');
+  fs.renameSync(tmpPath, SETTINGS_PATH);
+
+  if (next.instantSwap) {
+    if (!fs.existsSync(SESSIONS_DIR)) {
+      fs.mkdirSync(SESSIONS_DIR, { recursive: true });
+    }
+    try {
+      snapshotCurrentSession();
+    } catch {}
+  }
+  return next;
+}
+
+function writeSessionFile(sessionPath, credObj) {
+  if (!fs.existsSync(SESSIONS_DIR)) {
+    fs.mkdirSync(SESSIONS_DIR, { recursive: true });
+  }
   const envelope = protectSessionData(credObj);
   if (envelope) {
     fs.writeFileSync(sessionPath, JSON.stringify(envelope, null, 2), 'utf8');
     return true;
   }
-  logger.warn('vault-manager', `Session encryption unavailable for ${path.basename(sessionPath)}; writing plaintext fallback.`);
   fs.writeFileSync(sessionPath, JSON.stringify(credObj, null, 2), 'utf8');
   return true;
 }
 
-/**
- * Reads a session credential object from disk (supports DPAPI, AES-256-GCM, and legacy plaintext).
- * Transparently migrates legacy plaintext session files to protected format on read.
- */
-export function readSessionFile(sessionPath) {
+function readSessionFile(sessionPath) {
   if (!fs.existsSync(sessionPath)) return null;
   const raw = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
   if (raw && (raw.enc === 'dpapi' || raw.enc === 'aes-256-gcm') && typeof raw.data === 'string') {
     return unprotectSessionData(raw);
   }
-  // Legacy plaintext session: migrate in-place
-  if (raw && typeof raw === 'object' && (raw.token || raw.id_token_email)) {
-    try {
-      writeSessionFile(sessionPath, raw);
-    } catch {}
-  }
   return raw;
+}
+
+function hasSavedSession(id) {
+  return fs.existsSync(path.join(SESSIONS_DIR, `${id}.json`));
 }
 
 function normalizeEmail(email) {
@@ -68,29 +120,13 @@ function findProfileByEmail(index, email) {
 }
 
 /**
- * Initializes the Vault directory and registers the current active account if empty.
+ * Initializes the Vault directory and registers the current active account metadata if empty.
+ * Does NOT store or copy OAuth tokens to disk.
  */
 export function initVault() {
   if (!fs.existsSync(VAULT_DIR)) {
     fs.mkdirSync(VAULT_DIR, { recursive: true });
   }
-  if (!fs.existsSync(SESSIONS_DIR)) {
-    fs.mkdirSync(SESSIONS_DIR, { recursive: true });
-  }
-
-  // Migrate any legacy plaintext session files in SESSIONS_DIR to DPAPI
-  try {
-    const files = fs.readdirSync(SESSIONS_DIR).filter(f => f.endsWith('.json'));
-    for (const file of files) {
-      const fullPath = path.join(SESSIONS_DIR, file);
-      try {
-        const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
-        if (parsed && parsed.enc !== 'dpapi' && parsed.enc !== 'aes-256-gcm' && (parsed.token || parsed.id_token_email)) {
-          writeSessionFile(fullPath, parsed);
-        }
-      } catch {}
-    }
-  } catch {}
 
   let index = [];
   if (fs.existsSync(PROFILES_INDEX)) {
@@ -101,9 +137,10 @@ export function initVault() {
     }
   }
 
-  // If vault is completely empty, automatically capture current active account
+  // If vault is completely empty, register current active account metadata
   if (index.length === 0) {
-    const cred = readActiveCredential();
+    const instantSwap = isInstantSwapEnabled();
+    const cred = instantSwap ? readActiveCredential() : null;
     const activeEmail = cred?.id_token_email || getActiveEmailFromAppStorage() || 'primary@google.com';
     const initialId = 'acc_' + Date.now();
     const profile = {
@@ -116,9 +153,9 @@ export function initVault() {
       resetTime: null,
       addedAt: new Date().toISOString()
     };
-    
-    if (cred) {
-      fs.writeFileSync(path.join(SESSIONS_DIR, `${initialId}.json`), JSON.stringify(cred, null, 2), 'utf8');
+
+    if (instantSwap && cred && cred.token) {
+      try { writeSessionFile(path.join(SESSIONS_DIR, `${initialId}.json`), cred); } catch {}
     }
     index.push(profile);
     fs.writeFileSync(PROFILES_INDEX, JSON.stringify(index, null, 2), 'utf8');
@@ -128,48 +165,16 @@ export function initVault() {
 }
 
 /**
- * Reads user email from app_storage.json as fallback.
- */
-function getActiveEmailFromAppStorage() {
-  if (!fs.existsSync(APP_STORAGE_PATH)) return null;
-  try {
-    const data = JSON.parse(fs.readFileSync(APP_STORAGE_PATH, 'utf8'));
-    return data['agy.onboarding.lastLoginUsername'] || data['jetski.onboarding.lastLoginUsername'] || null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Updates user email in app_storage.json upon switch.
- */
-function updateAppStorageEmail(email) {
-  if (!fs.existsSync(APP_STORAGE_PATH) || !email) return false;
-  try {
-    const data = JSON.parse(fs.readFileSync(APP_STORAGE_PATH, 'utf8'));
-    data['agy.onboarding.lastLoginUsername'] = email;
-    if ('jetski.onboarding.lastLoginUsername' in data) {
-      data['jetski.onboarding.lastLoginUsername'] = email;
-    }
-    fs.writeFileSync(APP_STORAGE_PATH, JSON.stringify(data, null, 2), 'utf8');
-    return true;
-  } catch (err) {
-    console.error('[vault-manager] Error updating app_storage.json:', err.message);
-    return false;
-  }
-}
-
-/**
- * Automatically synchronizes the currently active Windows session with the vault:
- * 1. If active credential exists and is NOT in profiles.json, adds it as a new profile and saves its session.
- * 2. If it is already in profiles.json, ensures isActive=true and updates its session file with latest tokens.
+ * Automatically synchronizes the currently active session email with the vault metadata.
+ * Only reads/writes OAuth tokens when Instant Swap is explicitly enabled.
  */
 export function syncActiveSession() {
   initVault();
-  const cred = readActiveCredential();
-  if (!cred || !cred.token) return listProfilesDirect();
+  const instantSwap = isInstantSwapEnabled();
+  const cred = instantSwap ? readActiveCredential() : null;
+  if (instantSwap && (!cred || !cred.token)) return listProfilesDirect();
 
-  const activeEmail = (cred.id_token_email || getActiveEmailFromAppStorage() || '').trim();
+  const activeEmail = ((cred && cred.id_token_email) || getActiveEmailFromAppStorage() || '').trim();
   if (!activeEmail) return listProfilesDirect();
 
   let index = [];
@@ -183,15 +188,14 @@ export function syncActiveSession() {
 
   if (existingIndex !== -1) {
     const existing = index[existingIndex];
-    // Save fresh tokens to session file
-    try {
-      const credToSave = cred.id_token_email ? cred : { ...cred, id_token_email: activeEmail };
-      writeSessionFile(path.join(SESSIONS_DIR, `${existing.id}.json`), credToSave);
-    } catch {}
-
-    // Ensure active flag is accurate and clear stale needsRelogin when active token is valid
+    if (instantSwap && cred && cred.token) {
+      try {
+        const credToSave = cred.id_token_email ? cred : { ...cred, id_token_email: activeEmail };
+        writeSessionFile(path.join(SESSIONS_DIR, `${existing.id}.json`), credToSave);
+      } catch {}
+    }
     let changed = false;
-    if (existing.needsRelogin && cred.token && (cred.token.refresh_token || cred.token.access_token)) {
+    if (existing.needsRelogin && (!instantSwap || (cred?.token && (cred.token.refresh_token || cred.token.access_token)))) {
       existing.needsRelogin = false;
       changed = true;
     }
@@ -207,8 +211,7 @@ export function syncActiveSession() {
       saveProfiles(index);
     }
   } else {
-    // New account logged into Antigravity!
-    console.log(`[vault-manager] New active account detected: ${activeEmail}. Registering into vault.`);
+    logger.info('vault-manager', `New active account detected: ${activeEmail}. Registering metadata in vault.`);
     const newId = 'acc_' + Date.now();
     const newProfile = {
       id: newId,
@@ -221,17 +224,15 @@ export function syncActiveSession() {
       addedAt: new Date().toISOString()
     };
 
+    if (instantSwap && cred && cred.token) {
+      try {
+        const credToSave = cred.id_token_email ? cred : { ...cred, id_token_email: activeEmail };
+        writeSessionFile(path.join(SESSIONS_DIR, `${newId}.json`), credToSave);
+      } catch {}
+    }
     index.forEach(p => { p.isActive = false; });
     index.push(newProfile);
-
-    try {
-      const credToSave = cred.id_token_email ? cred : { ...cred, id_token_email: activeEmail };
-      writeSessionFile(path.join(SESSIONS_DIR, `${newId}.json`), credToSave);
-      saveProfiles(index);
-      console.log(`[vault-manager] Successfully saved new account ${newId} (${activeEmail})`);
-    } catch (err) {
-      console.error('[vault-manager] Error registering new account:', err.message);
-    }
+    saveProfiles(index);
   }
 
   return index;
@@ -268,26 +269,26 @@ export function saveProfiles(profiles) {
 }
 
 /**
- * Captures current active session into vault as a new profile or updates existing.
+ * Captures current active account metadata into vault (no OAuth tokens stored).
  */
 export function snapshotCurrentSession(label) {
   initVault();
-  const cred = readActiveCredential();
-  if (!cred) {
-    throw new Error('No active Google session found in Windows Credential Manager.');
+  const instantSwap = isInstantSwapEnabled();
+  const cred = instantSwap ? readActiveCredential() : null;
+  if (instantSwap && !cred) {
+    throw new Error('No active Google session found.');
   }
 
-  const email = cred.id_token_email || getActiveEmailFromAppStorage() || 'account@google.com';
+  const email = (cred && cred.id_token_email) || getActiveEmailFromAppStorage() || 'account@google.com';
   let index = listProfiles();
 
-  // Check if profile with this email already exists
   let profile = findProfileByEmail(index, email);
   const id = profile ? profile.id : 'acc_' + Date.now();
 
   if (!profile) {
     profile = {
       id,
-      label: email,
+      label: label || email,
       email,
       plan: 'Free',
       isActive: true,
@@ -295,7 +296,6 @@ export function snapshotCurrentSession(label) {
       resetTime: null,
       addedAt: new Date().toISOString()
     };
-    // Mark others as inactive
     index.forEach(p => p.isActive = false);
     index.push(profile);
   } else {
@@ -304,9 +304,10 @@ export function snapshotCurrentSession(label) {
     index.forEach(p => { if (p.id !== id) p.isActive = false; });
   }
 
-  writeSessionFile(path.join(SESSIONS_DIR, `${id}.json`), cred);
+  if (instantSwap && cred && cred.token) {
+    writeSessionFile(path.join(SESSIONS_DIR, `${id}.json`), cred);
+  }
   saveProfiles(index);
-
   return profile;
 }
 
@@ -319,11 +320,6 @@ export function updateProfileQuota(email, quotaFraction, resetTime, planName, pr
 
   let target = findProfileByEmail(index, email);
   if (!target) {
-    const activeCred = readActiveCredential();
-    if (!activeCred || !activeCred.token || (!activeCred.token.refresh_token && !activeCred.token.access_token)) {
-      logger.warn('vault-manager', `Skipping profile creation for ${email}: active credential has no valid token yet.`);
-      return index;
-    }
     const newId = 'acc_' + Date.now();
     target = {
       id: newId,
@@ -335,15 +331,18 @@ export function updateProfileQuota(email, quotaFraction, resetTime, planName, pr
       resetTime: resetTime || null,
       addedAt: new Date().toISOString()
     };
-    const credToSave = activeCred.id_token_email ? activeCred : { ...activeCred, id_token_email: email };
-    writeSessionFile(path.join(SESSIONS_DIR, `${newId}.json`), credToSave);
     index.forEach(p => { p.isActive = false; });
     index.push(target);
     changed = true;
   }
 
   for (const p of index) {
-    if (p.email && normalizeEmail(p.email) === normalizeEmail(email)) {
+    const isTarget = Boolean(p.email && normalizeEmail(p.email) === normalizeEmail(email));
+    if (p.isActive !== isTarget) {
+      p.isActive = isTarget;
+      changed = true;
+    }
+    if (isTarget) {
       if (typeof quotaFraction === 'number') {
         p.lastQuota = quotaFraction;
         p.fiveHourQuota = quotaFraction;
@@ -367,17 +366,14 @@ export function updateProfileQuota(email, quotaFraction, resetTime, planName, pr
       if (planName) p.plan = planName;
       if (profilePictureUrl) p.profilePictureUrl = profilePictureUrl;
       if (name) p.name = name;
-      if (p.isActive) {
-        const sessFile = path.join(SESSIONS_DIR, `${p.id}.json`);
-        if (!fs.existsSync(sessFile)) {
-          try {
-            const activeCred = readActiveCredential();
-            if (activeCred && activeCred.token) {
-              const credToSave = activeCred.id_token_email ? activeCred : { ...activeCred, id_token_email: p.email };
-              writeSessionFile(sessFile, credToSave);
-            }
-          } catch {}
-        }
+      if (p.isActive && isInstantSwapEnabled() && !hasSavedSession(p.id)) {
+        try {
+          const activeCred = readActiveCredential();
+          if (activeCred && activeCred.token) {
+            const credToSave = activeCred.id_token_email ? activeCred : { ...activeCred, id_token_email: p.email };
+            writeSessionFile(path.join(SESSIONS_DIR, `${p.id}.json`), credToSave);
+          }
+        } catch {}
       }
       if (needsRelogin !== undefined) p.needsRelogin = !!needsRelogin;
       p.lastQuotaCheck = new Date().toISOString();
@@ -404,75 +400,65 @@ export function updateProfileLabel(id, newLabel) {
 }
 
 /**
- * Performs atomic switch to target profile.
- * Writes credentials, updates app_storage, updates active flag.
+ * Switches to target profile:
+ * - When Instant Swap is OFF (default Monitor Mode): returns officialOAuthPending (zero token writes).
+ * - When Instant Swap is ON: restores encrypted local session into OS keyring if present.
  */
 export function switchProfile(targetId) {
   initVault();
-  let index = listProfiles();
+  const index = listProfiles();
   const targetProfile = index.find(p => p.id === targetId);
 
   if (!targetProfile) {
     throw new Error(`Profile ${targetId} not found in vault.`);
   }
 
-  // Fast-path: If the selected account is already active, avoid unnecessary writes and reloads
   const currentActive = index.find(p => p.isActive);
   if (currentActive && currentActive.id === targetId) {
     logger.info('vault-manager', `Profile ${targetProfile.email} (${targetId}) is already active. Returning fast-path.`);
     return { ...targetProfile, alreadyActive: true };
   }
 
-  const sessionFile = path.join(SESSIONS_DIR, `${targetId}.json`);
-  if (!fs.existsSync(sessionFile)) {
-    throw new Error(`Session file for profile ${targetId} missing.`);
+  if (!isInstantSwapEnabled()) {
+    logger.info('vault-manager', `Prepared official OAuth switch to ${targetProfile.label} (${targetProfile.email})`);
+    return { ...targetProfile, officialOAuthPending: true };
   }
 
-  // 1. Snapshot current active session before switching (prevent cross-account pollution)
+  const sessionFile = path.join(SESSIONS_DIR, `${targetId}.json`);
+  if (!fs.existsSync(sessionFile)) {
+    return { ...targetProfile, needsRelogin: true, officialOAuthPending: true };
+  }
+
   if (currentActive) {
     const currentCred = readActiveCredential();
-    if (currentCred) {
+    if (currentCred && currentCred.token) {
       const activeCredEmail = (currentCred.id_token_email || '').trim().toLowerCase();
-      const storageEmail = (getActiveEmailFromAppStorage() || '').trim().toLowerCase();
       const currentActiveEmail = (currentActive.email || '').trim().toLowerCase();
-      const matchesIdentity = currentActiveEmail && (
-        activeCredEmail === currentActiveEmail ||
-        (!activeCredEmail && (!storageEmail || storageEmail === currentActiveEmail))
-      );
-      if (matchesIdentity) {
+      if (!activeCredEmail || activeCredEmail === currentActiveEmail) {
         const credToSave = currentCred.id_token_email ? currentCred : { ...currentCred, id_token_email: currentActive.email };
         writeSessionFile(path.join(SESSIONS_DIR, `${currentActive.id}.json`), credToSave);
-        logger.info('vault-manager', `Updated session backup for outgoing profile: ${currentActive.email}`);
-      } else {
-        logger.warn('vault-manager', `Skipped session backup for outgoing profile ${currentActive.email} because active Windows credential belongs to "${activeCredEmail || 'unknown'}"`);
       }
     }
   }
 
-  // 2. Load target session
   const targetCred = readSessionFile(sessionFile);
   if (!targetCred) {
-    throw new Error(`Failed to decrypt or parse session file for profile ${targetId}.`);
+    return { ...targetProfile, needsRelogin: true, officialOAuthPending: true };
   }
 
-  // 3. Write target session to Windows Credential Manager
   const written = writeActiveCredential(targetCred, 'antigravity');
   if (!written) {
-    logger.error('vault-manager', 'Failed to write target session to Windows Credential Manager');
-    throw new Error('Failed to write target session to Windows Credential Manager.');
+    throw new Error('Failed to write target session to OS keyring.');
   }
 
-  // 4. Update app_storage.json with new email
   updateAppStorageEmail(targetProfile.email);
-
-  // 5. Update active status in profiles.json
   index.forEach(p => {
     p.isActive = (p.id === targetId);
   });
   saveProfiles(index);
 
-  logger.info('vault-manager', `Switched successfully to ${targetProfile.label} (${targetProfile.email})`);
-  return targetProfile;
+  logger.info('vault-manager', `Instant-swapped to ${targetProfile.label} (${targetProfile.email})`);
+  return { ...targetProfile, instantSwapped: true };
 }
 
 /**

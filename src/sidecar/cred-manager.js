@@ -11,8 +11,17 @@ const __dirname = path.dirname(__filename);
 const PS1_PATH = path.join(__dirname, 'wincred.ps1');
 const VAULT_KEY_PATH = path.join(os.homedir(), '.gemini', 'antigravity-switcher', 'vault', '.vault.key');
 
-const TARGET_NAME = 'LegacyGeneric:target=gemini:antigravity';
-const SERVICE_NAME = 'gemini:antigravity';
+const TARGET_CANDIDATES = [
+  'LegacyGeneric:target=gemini:antigravity-unified',
+  'LegacyGeneric:target=gemini:antigravity'
+];
+const SERVICE_CANDIDATES = [
+  'gemini:antigravity-unified',
+  'gemini:antigravity',
+  'antigravity'
+];
+let detectedTargetName = null;
+let detectedServiceName = null;
 
 function getOrCreateAesKey() {
   const dir = path.dirname(VAULT_KEY_PATH);
@@ -43,12 +52,21 @@ export function readActiveCredential() {
     let jsonStr = '';
 
     if (process.platform === 'win32') {
-      const cmd = `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${PS1_PATH}" -Action read -Target "${TARGET_NAME}"`;
-      const output = execSync(cmd, { encoding: 'utf8', timeout: 10000 }).trim();
-      if (!output) return null;
-      jsonStr = Buffer.from(output, 'base64').toString('utf8');
+      const orderedTargets = detectedTargetName
+        ? [detectedTargetName, ...TARGET_CANDIDATES.filter(t => t !== detectedTargetName)]
+        : TARGET_CANDIDATES;
+      for (const target of orderedTargets) {
+        const cmd = `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${PS1_PATH}" -Action read -Target "${target}"`;
+        const output = execSync(cmd, { encoding: 'utf8', timeout: 10000 }).trim();
+        if (output) {
+          detectedTargetName = target;
+          jsonStr = Buffer.from(output, 'base64').toString('utf8');
+          break;
+        }
+      }
+      if (!jsonStr) return null;
     } else if (process.platform === 'darwin') {
-      for (const svc of [SERVICE_NAME, 'antigravity']) {
+      for (const svc of SERVICE_CANDIDATES) {
         try {
           const out = execFileSync('/usr/bin/security', ['find-generic-password', '-s', svc, '-w'], {
             encoding: 'utf8',
@@ -56,6 +74,7 @@ export function readActiveCredential() {
             stdio: ['ignore', 'pipe', 'ignore']
           }).trim();
           if (out) {
+            detectedServiceName = svc;
             jsonStr = out;
             break;
           }
@@ -63,21 +82,25 @@ export function readActiveCredential() {
       }
       if (!jsonStr) return null;
     } else {
-      for (const args of [
-        ['lookup', 'service', SERVICE_NAME],
-        ['lookup', 'target', TARGET_NAME]
-      ]) {
-        try {
-          const out = execFileSync('secret-tool', args, {
-            encoding: 'utf8',
-            timeout: 10000,
-            stdio: ['ignore', 'pipe', 'ignore']
-          }).trim();
-          if (out) {
-            jsonStr = out;
-            break;
-          }
-        } catch {}
+      for (const svc of SERVICE_CANDIDATES) {
+        for (const args of [
+          ['lookup', 'service', svc],
+          ['lookup', 'target', `LegacyGeneric:target=${svc}`]
+        ]) {
+          try {
+            const out = execFileSync('secret-tool', args, {
+              encoding: 'utf8',
+              timeout: 10000,
+              stdio: ['ignore', 'pipe', 'ignore']
+            }).trim();
+            if (out) {
+              detectedServiceName = svc;
+              jsonStr = out;
+              break;
+            }
+          } catch {}
+        }
+        if (jsonStr) break;
       }
       if (!jsonStr) return null;
     }
@@ -102,19 +125,24 @@ export function writeActiveCredential(credentialObj, userName = 'antigravity') {
     const rawJson = typeof credentialObj === 'string' ? credentialObj : JSON.stringify(credentialObj);
 
     if (process.platform === 'win32') {
+      if (!detectedTargetName) {
+        readActiveCredential();
+      }
+      const target = detectedTargetName || TARGET_CANDIDATES[0];
       const b64 = Buffer.from(rawJson, 'utf8').toString('base64');
-      const cmd = `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${PS1_PATH}" -Action write -Target "${TARGET_NAME}" -UserName "${userName}" -Base64Payload "${b64}"`;
+      const cmd = `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${PS1_PATH}" -Action write -Target "${target}" -UserName "${userName}" -Base64Payload "${b64}"`;
       const output = execSync(cmd, { encoding: 'utf8', timeout: 10000 }).trim();
       const ok = output.toLowerCase().includes('true');
-      logger.info('cred-manager', `Wrote active credential for ${userName}: success=${ok}`);
+      logger.info('cred-manager', `Wrote active credential (${target}) for ${userName}: success=${ok}`);
       return ok;
     }
 
+    const service = detectedServiceName || SERVICE_CANDIDATES[0];
     if (process.platform === 'darwin') {
       execFileSync('/usr/bin/security', [
         'add-generic-password',
         '-U',
-        '-s', SERVICE_NAME,
+        '-s', service,
         '-a', userName,
         '-w', rawJson
       ], { encoding: 'utf8', timeout: 10000 });
@@ -125,7 +153,7 @@ export function writeActiveCredential(credentialObj, userName = 'antigravity') {
     execFileSync('secret-tool', [
       'store',
       '--label=Antigravity',
-      'service', SERVICE_NAME,
+      'service', service,
       'account', userName
     ], { input: rawJson, encoding: 'utf8', timeout: 10000 });
     logger.info('cred-manager', `Wrote Linux secret-tool credential for ${userName}`);

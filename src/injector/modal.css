@@ -509,27 +509,6 @@ body.dark .agy-version-tag {
   100% { transform: rotate(360deg); }
 }
 
-/* Auto-Switch Controls */
-.agy-auto-switch-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  user-select: none;
-  cursor: pointer;
-}
-
-.agy-auto-switch-label {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--agy-text-muted);
-  user-select: none;
-  transition: color 0.15s ease;
-}
-
-.agy-auto-switch-toggle:hover .agy-auto-switch-label {
-  color: var(--agy-text-main);
-}
-
 .agy-switch-track {
   width: 32px;
   height: 18px;
@@ -1772,38 +1751,6 @@ body.dark .agy-quota-pct.low {
   background: var(--agy-border);
 }
 
-.agy-footer-auto-switch {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.agy-auto-switch-label-group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  cursor: pointer;
-}
-
-.agy-auto-switch-shield-icon {
-  display: flex;
-  align-items: center;
-  color: #10b981;
-}
-
-.agy-auto-switch-label {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  font-family: ui-monospace, SFMono-Regular, monospace;
-  color: var(--agy-text-muted);
-  text-transform: uppercase;
-}
-
-.agy-auto-switch-label-group:hover .agy-auto-switch-label {
-  color: var(--agy-text-main);
-}
-
 /* Update Available Pill */
 .agy-update-pill {
   display: inline-flex;
@@ -2075,11 +2022,15 @@ body.dark .agy-ver-tag.new {
 .agy-card-switch-btn:focus-visible,
 .agy-add-account-btn:focus-visible,
 .agy-card-delete-btn:focus-visible,
-.agy-auto-switch-toggle:focus-visible,
 .agy-confirm-btn:focus-visible,
 .agy-cancel-btn:focus-visible {
   outline: 2px solid #2563eb !important;
   outline-offset: 2px !important;
+}
+
+/* Hide per-card Switch buttons unless Instant Swap is explicitly enabled */
+#agy-account-switcher-popover:not(.instant-swap-on) .agy-standby-actions-cluster .agy-btn-tactile-swap {
+  display: none !important;
 }
 
 /* Reduced Motion Safety */

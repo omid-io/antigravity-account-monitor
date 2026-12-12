@@ -36,14 +36,102 @@ export function calculateResetCountdown(resetTimeIso) {
   return { text: `Resets in ${text}`, isExpired: false, minutesLeft: totalMinutes };
 }
 
+function extractPlanName(u = {}) {
+  const tier = u.planStatus?.planInfo?.teamsTier || '';
+  let plan = u.planStatus?.planInfo?.planName || '';
+  if (!plan) {
+    if (tier.includes('PRO') || tier.includes('PLUS')) plan = 'Pro';
+    else if (tier.includes('TEAMS')) plan = 'Teams';
+    else if (tier.includes('ENTERPRISE')) plan = 'Enterprise';
+    else plan = 'Free';
+  }
+  return plan;
+}
+
+function parseQuotaResponses(statusRes, quotaRes) {
+  if (statusRes.status === 401 || statusRes.status === 403) {
+    return { error: 'Unauthorized or session revoked', needsRelogin: true };
+  }
+
+  const statusData = statusRes.ok ? (statusRes.data || {}) : {};
+  const u = statusData.userStatus || {};
+  if (!statusRes.ok || (!u.email && statusData.error)) {
+    return { error: 'Failed to retrieve active session', needsRelogin: false };
+  }
+
+  let fiveHourQuota = 1.0;
+  let fiveHourResetTime = null;
+  let fiveHourDesc = '';
+  let weeklyQuota = 1.0;
+  let weeklyResetTime = null;
+  let weeklyDesc = '';
+
+  if (quotaRes && quotaRes.ok) {
+    const quotaData = quotaRes.data || {};
+    const groups = quotaData.groups || quotaData.response?.groups || [];
+    const geminiGroup = groups.find(g => g.displayName && g.displayName.includes('Gemini')) || groups[0];
+    if (geminiGroup && geminiGroup.buckets) {
+      const weeklyBucket = geminiGroup.buckets.find(b => b.window === 'weekly' || b.bucketId === 'gemini-weekly');
+      const fiveHourBucket = geminiGroup.buckets.find(b => b.window === '5h' || b.bucketId === 'gemini-5h');
+      if (weeklyBucket) {
+        weeklyQuota = typeof weeklyBucket.remainingFraction === 'number' ? weeklyBucket.remainingFraction : 1.0;
+        weeklyResetTime = weeklyBucket.resetTime || null;
+        weeklyDesc = weeklyBucket.description || '';
+      }
+      if (fiveHourBucket) {
+        fiveHourQuota = typeof fiveHourBucket.remainingFraction === 'number' ? fiveHourBucket.remainingFraction : 1.0;
+        fiveHourResetTime = fiveHourBucket.resetTime || null;
+        fiveHourDesc = fiveHourBucket.description || '';
+      }
+    }
+  }
+
+  if (fiveHourResetTime === null && weeklyResetTime === null) {
+    const configs = u.cascadeModelConfigData?.clientModelConfigs || [];
+    const flashModel = configs.find(c => c.modelId && c.modelId.includes('flash') && c.quotaInfo && typeof c.quotaInfo.remainingFraction === 'number')
+                    || configs.find(c => c.quotaInfo && typeof c.quotaInfo.remainingFraction === 'number');
+    const weeklyModel = configs.find(c => c.modelId && (c.modelId.includes('claude') || c.modelId.includes('thinking') || c.modelId.includes('sonnet')) && c.quotaInfo && typeof c.quotaInfo.remainingFraction === 'number');
+    if (flashModel && flashModel.quotaInfo) {
+      fiveHourQuota = flashModel.quotaInfo.remainingFraction;
+      fiveHourResetTime = flashModel.quotaInfo.resetTime || null;
+    }
+    if (weeklyModel && weeklyModel.quotaInfo) {
+      weeklyQuota = weeklyModel.quotaInfo.remainingFraction;
+      weeklyResetTime = weeklyModel.quotaInfo.resetTime || null;
+    }
+  }
+
+  return {
+    email: u.email || '',
+    name: u.name || '',
+    plan: extractPlanName(u),
+    profilePictureUrl: u.profilePictureUrl || u.avatarUrl || u.picture || u.photoUrl || '',
+    fiveHourQuota,
+    fiveHourResetTime,
+    fiveHourDesc,
+    weeklyQuota,
+    weeklyResetTime,
+    weeklyDesc
+  };
+}
+
 /**
- * Calls RetrieveUserQuotaSummary and GetUserStatus RPCs via CDP to retrieve 
- * the live active quota (5-hour limit and weekly limit) and Google profile metadata.
+ * Calls RetrieveUserQuotaSummary and GetUserStatus RPCs via Bootloader Main-Process RPC (or CDP fallback)
+ * to retrieve the live active quota (5-hour limit and weekly limit) and Google profile metadata.
  * @param {import('./cdp-bridge.js').CdpBridge} cdp 
  */
 export async function fetchActiveQuota(cdp) {
   try {
-    const expr = `(async () => {
+    let result = null;
+    if (cdp && typeof cdp.hasBootTransport === 'function' && cdp.hasBootTransport() && typeof cdp.callLanguageServerRpc === 'function') {
+      const statusRes = await cdp.callLanguageServerRpc('GetUserStatus', {}, 5000);
+      let quotaRes = { ok: false, data: {} };
+      try {
+        quotaRes = await cdp.callLanguageServerRpc('RetrieveUserQuotaSummary', {}, 5000);
+      } catch {}
+      result = parseQuotaResponses(statusRes, quotaRes);
+    } else {
+      const expr = `(async () => {
       try {
         const csrf = window.__APP_CONFIG__?.csrfToken || '';
         const port = window.location.port || '51339';
@@ -153,7 +241,8 @@ export async function fetchActiveQuota(cdp) {
       }
     })()`;
 
-    const result = await cdp.evaluate(expr);
+      result = await cdp.evaluate(expr);
+    }
     if (!result || result.error) {
       console.warn('[quota-poller] Live quota check returned error:', result?.error);
       if (result?.needsRelogin) {

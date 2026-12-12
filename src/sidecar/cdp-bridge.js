@@ -108,6 +108,30 @@ export class CdpBridge extends EventEmitter {
   }
 
   /**
+   * Calls LanguageServerService RPC directly from Antigravity's main process
+   * using authBootstrap's active port and CSRF token.
+   */
+  callLanguageServerRpc(method, payload = {}, timeoutMs = 5000) {
+    if (!this.hasBootTransport()) {
+      return Promise.reject(new Error('ASAR Bootloader transport not connected'));
+    }
+    const id = `ls_${Date.now()}_${this.bootEvalId++}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.bootEvalPending.delete(id);
+        reject(new Error(`LS RPC (${method}) timed out`));
+      }, timeoutMs);
+      this.bootEvalPending.set(id, { resolve, reject, timer });
+      const sent = this.sendBootEvent('ls-rpc', { id, method, payload });
+      if (!sent) {
+        clearTimeout(timer);
+        this.bootEvalPending.delete(id);
+        reject(new Error('Failed to dispatch LS RPC to ASAR Bootloader'));
+      }
+    });
+  }
+
+  /**
    * Reads DevToolsActivePort file to get the active DevTools port.
    */
   getDevToolsPort() {

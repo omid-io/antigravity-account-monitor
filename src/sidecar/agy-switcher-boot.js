@@ -6,8 +6,9 @@
   globalThis.__AGY_SWITCHER_BOOT_INSTALLED__ = true;
 
   try {
-    const { app, BrowserWindow } = require('electron');
+    const { app, BrowserWindow, shell } = require('electron');
     const http = require('node:http');
+    const https = require('node:https');
 
     const SIDECAR_HOST = '127.0.0.1';
     const SIDECAR_PORT = 51444;
@@ -128,6 +129,81 @@
       }, delayMs);
     }
 
+    async function handleLsRpcEvent(data) {
+      const { id, method, payload } = data || {};
+      if (!id || !method) return;
+
+      try {
+        const authBootstrap = require('./dist/authBootstrap.js');
+        const port = typeof authBootstrap.getActiveLsPort === 'function' ? authBootstrap.getActiveLsPort() : 0;
+        const csrf = typeof authBootstrap.getActiveLsCsrfToken === 'function' ? authBootstrap.getActiveLsCsrfToken() : '';
+        const baseUrl = typeof authBootstrap.getActiveLsBaseUrl === 'function' ? (authBootstrap.getActiveLsBaseUrl() || '') : '';
+
+        if (!port || !csrf) {
+          await httpRequestJson('POST', '/api/boot-eval-result', {
+            id,
+            error: `Language Server auth unavailable (port=${port}, hasCsrf=${Boolean(csrf)})`,
+          }).catch(() => {});
+          return;
+        }
+
+        const body = JSON.stringify(payload || {});
+        const sendRpc = (useHttps) => new Promise((resolve, reject) => {
+          const client = useHttps ? https : http;
+          const req = client.request(
+            {
+              hostname: '127.0.0.1',
+              port,
+              path: `/exa.language_server_pb.LanguageServerService/${method}`,
+              method: 'POST',
+              ...(useHttps ? { rejectUnauthorized: false } : {}),
+              timeout: 4500,
+              headers: {
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(body),
+                'x-codeium-csrf-token': csrf,
+              },
+            },
+            (res) => {
+              let raw = '';
+              res.setEncoding('utf8');
+              res.on('data', (c) => { raw += c; });
+              res.on('end', () => {
+                let parsed = {};
+                try { parsed = raw ? JSON.parse(raw) : {}; } catch {}
+                resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, data: parsed });
+              });
+            }
+          );
+          req.on('error', reject);
+          req.on('timeout', () => req.destroy(new Error('LS RPC timeout')));
+          req.write(body);
+          req.end();
+        });
+
+        let rpcRes;
+        const preferHttps = baseUrl.startsWith('https://');
+        try {
+          rpcRes = await sendRpc(preferHttps);
+        } catch (firstErr) {
+          if (preferHttps && /EPROTO|WRONG_VERSION_NUMBER/i.test(firstErr?.message || '')) {
+            rpcRes = await sendRpc(false);
+          } else if (!preferHttps && /ECONNRESET|Parse Error/i.test(firstErr?.message || '')) {
+            rpcRes = await sendRpc(true);
+          } else {
+            throw firstErr;
+          }
+        }
+
+        await httpRequestJson('POST', '/api/boot-eval-result', { id, result: rpcRes }).catch(() => {});
+      } catch (err) {
+        await httpRequestJson('POST', '/api/boot-eval-result', {
+          id,
+          error: err?.message || String(err),
+        }).catch(() => {});
+      }
+    }
+
     async function handleEvalEvent(data) {
       const { id, expr } = data || {};
       if (!id || !expr) return;
@@ -212,6 +288,8 @@
                 void injectAllTracked(true);
               } else if (parsed.event === 'eval') {
                 void handleEvalEvent(parsed.data);
+              } else if (parsed.event === 'ls-rpc') {
+                void handleLsRpcEvent(parsed.data);
               } else if (parsed.event === 'reload') {
                 handleReloadEvent();
               }
@@ -235,6 +313,25 @@
         sseConnecting = false;
         setTimeout(ensureSseSubscription, 2000);
       });
+    }
+
+    // Hook shell.openExternal non-destructively to inject login_hint on Google OAuth URLs
+    if (shell && typeof shell.openExternal === 'function' && !shell.__agySwitcherHooked) {
+      const origOpenExternal = shell.openExternal.bind(shell);
+      shell.__agySwitcherHooked = true;
+      shell.openExternal = async (url, options) => {
+        try {
+          if (typeof url === 'string' && /^https:\/\/accounts\.google\.com\/o\/oauth2\/(?:v2\/)?auth(?:\?|$)/i.test(url)) {
+            const hintRes = await httpRequestJson('GET', '/api/pending-login-hint', null, 800).catch(() => null);
+            if (hintRes && typeof hintRes.email === 'string' && hintRes.email.trim()) {
+              const parsed = new URL(url);
+              parsed.searchParams.set('login_hint', hintRes.email.trim());
+              return origOpenExternal(parsed.toString(), options);
+            }
+          }
+        } catch {}
+        return origOpenExternal(url, options);
+      };
     }
 
     app.on('web-contents-created', (_event, contents) => {

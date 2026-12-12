@@ -4,10 +4,11 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 import { CdpBridge } from './cdp-bridge.js';
-import { initVault, listProfiles, switchProfile, snapshotCurrentSession, removeProfile, updateProfileLabel, syncActiveSession } from './vault-manager.js';
+import { initVault, listProfiles, switchProfile, snapshotCurrentSession, removeProfile, updateProfileLabel, syncActiveSession, getSettings, setInstantSwapEnabled } from './vault-manager.js';
 import { getAllAccountsQuotaSummary, fetchActiveQuota } from './quota-poller.js';
 import { checkForUpdates } from './update-checker.js';
 import { installBootloaderToAsar, inspectBootloaderState } from './asar-healer.js';
+import { createLoginHintStore } from './oauth-hint.js';
 import { logger } from './logger.js';
 
 process.on('uncaughtException', (err) => {
@@ -28,48 +29,57 @@ const PORT = 51444;
 const HOST = '127.0.0.1';
 
 let isSwitchingInProgress = false;
-let pendingPostSwitchCheck = null;
+let pendingAutoContinueUntil = 0;
+const loginHintStore = createLoginHintStore(120_000);
 
 async function triggerAuthLogoutAndReload(cdp, skipEvalLogout = false) {
   if (!skipEvalLogout) {
-    await cdp.evaluate(`(async () => {
+    if (cdp && typeof cdp.hasBootTransport === 'function' && cdp.hasBootTransport()) {
       try {
-        const csrf = window.__APP_CONFIG__?.csrfToken || '';
-        const port = window.location.port || '51339';
-        await fetch('https://127.0.0.1:' + port + '/exa.language_server_pb.LanguageServerService/AuthLogout', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-codeium-csrf-token': csrf },
-          body: JSON.stringify({})
-        });
-      } catch (e) {
-        console.error('Logout error:', e);
+        const res = await cdp.callLanguageServerRpc('AuthLogout', {}, 4500);
+        logger.info('sidecar', `[AUTH_LOGOUT] Main-process RPC status=${res?.status} ok=${res?.ok}`);
+      } catch (err) {
+        logger.warn('sidecar', `[AUTH_LOGOUT] Main-process RPC failed: ${err.message}`);
       }
-    })()`, true, 4000).catch(() => {});
+    } else {
+      await cdp.evaluate(`(async () => {
+        try {
+          const csrf = window.__APP_CONFIG__?.csrfToken || '';
+          const port = window.location.port || '51339';
+          await fetch('https://127.0.0.1:' + port + '/exa.language_server_pb.LanguageServerService/AuthLogout', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-codeium-csrf-token': csrf },
+            body: JSON.stringify({})
+          });
+        } catch (e) {
+          console.error('Logout error:', e);
+        }
+      })()`, true, 4000).catch(() => {});
+    }
   }
 
   await cdp.reloadWindow().catch(() => {});
 }
 
 /**
- * Centralized, risk-free account switch pipeline:
+ * Official OAuth account switch pipeline (zero WinCred/token swapping):
  * 1. Mutex guard to prevent overlapping switches
- * 2. switchProfile(targetId) to write Windows Credential Manager & update vault
- * 3. Fast-path exit if target account is already active
- * 4. LanguageServerService/Restart RPC via CDP with awaitPromise=true & 2.5s AbortSignal timeout
- * 5. 300ms settling pause, then cdp.reloadWindow()
- * 6. Always releases mutex in finally block
+ * 2. Snapshot outgoing active account's quota & reset timestamps locally
+ * 3. Validate target profile via switchProfile(targetId)
+ * 4. Store short-lived `login_hint` for the target email
+ * 5. Trigger official LanguageServerService/AuthLogout & reload to Sign-In
  */
-export async function executeAccountSwitch(targetId, cdp) {
+export async function executeAccountSwitch(targetId, cdp, loggedOutInRenderer = false) {
   if (isSwitchingInProgress) {
     logger.warn('sidecar', `[SWITCH_REJECTED] Switch to ${targetId} rejected because another switch is in progress.`);
     throw new Error('A switch is already in progress. Please wait a moment.');
   }
 
-  logger.info('sidecar', `[SWITCH_START] Switching to profile: ${targetId}`);
+  logger.info('sidecar', `[SWITCH_START] Preparing official OAuth switch to profile: ${targetId}`);
   isSwitchingInProgress = true;
 
   try {
-    // Step 0: Capture outgoing active account's latest quota & reset timestamps locally before switching
+    // Step 0: Capture outgoing active account's latest quota & reset timestamps locally before logout
     const profilesBeforeSwitch = listProfiles();
     const targetBeforeSwitch = profilesBeforeSwitch.find(p => p.id === targetId);
     if (targetBeforeSwitch && !targetBeforeSwitch.isActive && cdp && cdp.isConnected) {
@@ -81,79 +91,60 @@ export async function executeAccountSwitch(targetId, cdp) {
       } catch {}
     }
 
-    // Step 1: Write target credentials to Windows Credential Manager & update vault
-    let switched;
-    try {
-      switched = switchProfile(targetId);
-    } catch (err) {
-      if (err.message && (err.message.includes('Session file') || err.message.includes('decrypt'))) {
-        logger.warn('sidecar', `[SWITCH_NEEDS_RELOGIN] ${err.message}`);
-        return {
-          ok: false,
-          needsRelogin: true,
-          email: targetBeforeSwitch?.email || '',
-          error: err.message
-        };
-      }
-      throw err;
-    }
+    // Step 1: Execute either Instant Swap (if enabled + session exists) or Official OAuth Logout
+    const switched = switchProfile(targetId);
 
-    // Fast-path: Account is already active -> No restart or reload needed!
+    // Fast-path: Account is already active -> No logout or reload needed
     if (switched.alreadyActive) {
       logger.info('sidecar', `[SWITCH_FASTPATH] Profile ${switched.email} is already active. Returning immediately.`);
       return { ok: true, alreadyActive: true, profile: switched };
     }
 
-    // Step 2: Restart Language Server (dropping in-memory cache so it re-reads target credentials)
-    if (cdp && cdp.isConnected) {
-      try {
-        logger.info('sidecar', '[SWITCH_RPC] Calling LanguageServerService/Restart');
-        await cdp.evaluate(`(async () => {
-          try {
-            const port = window.location.port || '51339';
-            const csrf = window.__APP_CONFIG__?.csrfToken || '';
-            if (!port) {
-              console.warn('[switcher] Missing port, proceeding to window reload');
-              return;
-            }
-
-            const headers = {
-              'Content-Type': 'application/json',
-              'x-codeium-csrf-token': csrf
-            };
-
-            try {
+    if (switched.instantSwapped) {
+      if (cdp && cdp.isConnected) {
+        try {
+          if (typeof cdp.hasBootTransport === 'function' && cdp.hasBootTransport()) {
+            const rpcRes = await cdp.callLanguageServerRpc('Restart', {}, 3500);
+            logger.info('sidecar', `[INSTANT_SWAP_RESTART] status=${rpcRes?.status} ok=${rpcRes?.ok}`);
+          } else {
+            await cdp.evaluate(`(async () => {
+              const port = window.location.port || '51339';
+              const csrf = window.__APP_CONFIG__?.csrfToken || '';
               await fetch('https://127.0.0.1:' + port + '/exa.language_server_pb.LanguageServerService/Restart', {
                 method: 'POST',
-                headers,
+                headers: { 'Content-Type': 'application/json', 'x-codeium-csrf-token': csrf },
                 body: JSON.stringify({}),
                 signal: AbortSignal.timeout(2500)
               });
-            } catch (e) {
-              console.warn('[switcher] Restart warning:', e);
-            }
-          } catch (e) {
-            console.error('[switcher] Error in switch pipeline:', e);
+            })()`, true, 3500);
           }
-        })()`, true, 3500);
-      } catch (cdpErr) {
-        logger.warn('sidecar', `CDP evaluate error during Restart: ${cdpErr.message}`);
+        } catch (err) {
+          logger.warn('sidecar', `[INSTANT_SWAP_RESTART_WARN] ${err.message}`);
+        }
+        await new Promise(r => setTimeout(r, 300));
+        await cdp.reloadWindow().catch(() => {});
       }
-
-      // Step 3: Wait 300ms, then trigger cdp.reloadWindow()
-      pendingPostSwitchCheck = { targetId, expiresAt: Date.now() + 30000 };
-      await new Promise(r => setTimeout(r, 300));
-      try {
-        logger.info('sidecar', '[SWITCH_RELOAD] Executing window reload');
-        await cdp.reloadWindow();
-      } catch (rErr) {
-        logger.error('sidecar', 'Window reload error', rErr);
-      }
-    } else {
-      logger.warn('sidecar', '[SWITCH_NO_CDP] CDP bridge not connected, only credentials switched.');
+      return { ok: true, instantSwapped: true, profile: switched };
     }
 
-    return { ok: true, profile: switched };
+    // Step 2: Official OAuth path (Monitor Mode or first-time login before session is captured)
+    loginHintStore.set(switched.email);
+    logger.info('sidecar', `[SWITCH_HINT] Registered login_hint for ${switched.email}`);
+
+    // Step 3: Trigger official AuthLogout and reload to Antigravity's Sign-In view
+    if (cdp && cdp.isConnected) {
+      pendingAutoContinueUntil = Date.now() + 20_000;
+      await triggerAuthLogoutAndReload(cdp, loggedOutInRenderer);
+    } else {
+      logger.warn('sidecar', '[SWITCH_NO_CDP] CDP bridge not connected; cannot trigger AuthLogout automatically.');
+    }
+
+    return {
+      ok: true,
+      officialOAuthPending: true,
+      email: switched.email,
+      profile: switched
+    };
   } finally {
     isSwitchingInProgress = false;
     logger.info('sidecar', '[SWITCH_COMPLETE] Switch lock released');
@@ -235,7 +226,7 @@ async function main() {
       if (pathname === '/api/accounts' && req.method === 'GET') {
         const summary = await getAllAccountsQuotaSummary(cdp);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ accounts: summary }));
+        res.end(JSON.stringify({ accounts: summary, settings: getSettings() }));
         return;
       }
 
@@ -243,7 +234,21 @@ async function main() {
         try { syncActiveSession(); } catch (err) { logger.error('sidecar', 'Error during refresh sync', err); }
         const summary = await getAllAccountsQuotaSummary(cdp);
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ accounts: summary }));
+        res.end(JSON.stringify({ accounts: summary, settings: getSettings() }));
+        return;
+      }
+
+      if (pathname === '/api/settings' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, settings: getSettings() }));
+        return;
+      }
+
+      if (pathname === '/api/settings' && req.method === 'POST') {
+        const settings = setInstantSwapEnabled(Boolean(body?.instantSwap));
+        logger.info('sidecar', `[SETTINGS] instantSwap=${settings.instantSwap}`);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, settings }));
         return;
       }
 
@@ -264,7 +269,7 @@ async function main() {
         }
 
         try {
-          const result = await executeAccountSwitch(id, cdp);
+          const result = await executeAccountSwitch(id, cdp, Boolean(body?.loggedOutInRenderer));
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify(result));
         } catch (switchErr) {
@@ -278,10 +283,12 @@ async function main() {
 
       if (pathname === '/api/add-account' && req.method === 'POST') {
         logger.info('sidecar', 'User requested Add Account flow.');
-        // 1. Snapshot current active session to ensure it is not lost
+        loginHintStore.clear();
+        // 1. Snapshot current active account metadata
         try { snapshotCurrentSession(); } catch {}
 
         // 2. Instruct renderer to log out (if not already done in renderer) and show login page
+        pendingAutoContinueUntil = Date.now() + 20_000;
         await triggerAuthLogoutAndReload(cdp, Boolean(body?.loggedOutInRenderer));
 
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -375,6 +382,45 @@ async function main() {
         return;
       }
 
+      if (pathname === '/api/pending-login-hint' && req.method === 'GET') {
+        const email = loginHintStore.get();
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: true, email }));
+        return;
+      }
+
+      if (pathname === '/api/clear-login-hint' && req.method === 'POST') {
+        loginHintStore.clear();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+
+      if (pathname === '/api/ui-state' && req.method === 'GET') {
+        const shouldOpen = url.searchParams.get('open') === '1';
+        const state = await cdp.evaluate(`(async () => {
+          if (${shouldOpen} && window.__AGY_SWITCHER__?.openPopover) {
+            await window.__AGY_SWITCHER__.openPopover();
+            await new Promise(r => setTimeout(r, 350));
+          }
+          const pop = document.getElementById('agy-account-switcher-popover');
+          const r = pop ? pop.getBoundingClientRect() : null;
+          return {
+            title: document.querySelector('.agy-brand-title')?.textContent || null,
+            version: document.getElementById('agy-version-tag')?.textContent || null,
+            hasAddBtn: Boolean(document.getElementById('agy-add-account-btn')),
+            hasFooterSwitchBtn: Boolean(document.getElementById('agy-footer-switch-btn')),
+            hasHeaderSwitchBtn: Boolean(document.getElementById('agy-header-switch-btn')),
+            standbySwitchBtns: document.querySelectorAll('.agy-standby-actions-cluster .agy-btn-tactile-swap').length,
+            popoverOpen: Boolean(pop && pop.classList.contains('open')),
+            rect: r ? { left: Math.round(r.left), top: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) } : null
+          };
+        })()`, true, 5000);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, state }));
+        return;
+      }
+
       if (pathname === '/api/bootloader-status' && req.method === 'GET') {
         const state = inspectBootloaderState();
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -457,27 +503,31 @@ async function main() {
         try { syncActiveSession(); } catch {}
         await injectUI();
 
-        if (pendingPostSwitchCheck && Date.now() < pendingPostSwitchCheck.expiresAt) {
-          const checkTargetId = pendingPostSwitchCheck.targetId;
-          pendingPostSwitchCheck = null;
+        if (Date.now() < pendingAutoContinueUntil) {
+          pendingAutoContinueUntil = 0;
           try {
-            await fetchActiveQuota(cdp);
-            let prof = listProfiles().find(p => p.id === checkTargetId);
-            if (prof?.needsRelogin) {
-              // Wait briefly for LanguageServer token refresh to settle before concluding session is dead
-              await new Promise(r => setTimeout(r, 2500));
-              await fetchActiveQuota(cdp);
-              prof = listProfiles().find(p => p.id === checkTargetId);
-              if (prof?.needsRelogin) {
-                logger.warn('sidecar', `[POST_SWITCH_AUTH_FAILED] Session for ${prof.email} is invalid/expired. Triggering automatic re-login.`);
-                await triggerAuthLogoutAndReload(cdp);
-              }
-            }
+            const clicked = await cdp.evaluate(`(() => {
+              if (window.__agyAutoContinueDispatched) return false;
+              window.__agyAutoContinueDispatched = true;
+              let attempts = 0;
+              const timer = setInterval(() => {
+                attempts++;
+                const btns = Array.from(document.querySelectorAll('button, [role="button"]'));
+                const googleBtn = btns.find((b) => /continue with google|sign in with google/i.test((b.innerText || b.textContent || '').trim()));
+                if (googleBtn && !googleBtn.disabled) {
+                  clearInterval(timer);
+                  googleBtn.click();
+                  return;
+                }
+                if (attempts >= 30) clearInterval(timer);
+              }, 200);
+              return true;
+            })()`, true, 3000);
+            logger.info('sidecar', `[AUTO_CONTINUE] Sign-In Continue watcher dispatched=${Boolean(clicked)}`);
           } catch (err) {
-            logger.warn('sidecar', `Post-switch session check warning: ${err.message}`);
+            logger.warn('sidecar', `[AUTO_CONTINUE] Failed to dispatch: ${err.message}`);
           }
         } else {
-          pendingPostSwitchCheck = null;
           // For newly added accounts, fetch active profile metadata (avatar/plan) once LanguageServer settles
           const activeProf = listProfiles().find(p => p.isActive);
           if (activeProf && !activeProf.profilePictureUrl) {
