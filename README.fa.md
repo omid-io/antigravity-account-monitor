@@ -60,7 +60,7 @@
 
 ### روش ۱: اجرای یک‌خطی با npx (پیشنهادی — بدون نیاز به کلون)
 
-نصب و اتصال مستقیم به آنتی‌گرویتی تنها با یک دستور:
+نصب و اتصال مستقیم به آنتی‌گرویتی (از طریق نام پکیج ثبت‌شده در npm: `antigravity-account-switcher`) تنها با یک دستور:
 ```powershell
 npx antigravity-account-switcher install
 ```
@@ -79,7 +79,7 @@ npx antigravity-account-switcher status
 
 ```powershell
 git clone https://github.com/omid-io/antigravity-account-monitor.git
-cd antigravity-account-switcher
+cd antigravity-account-monitor
 npm run install-plugin
 ```
 

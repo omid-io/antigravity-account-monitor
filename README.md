@@ -15,7 +15,7 @@
   <p>
     <a href="#features">Features</a> ·
     <a href="#quick-start">Quick start</a> ·
-    <a href="#using-the-switcher">Usage</a> ·
+    <a href="#using-the-monitor">Usage</a> ·
     <a href="#cli-reference">CLI</a> ·
     <a href="#security-and-data">Security</a>
   </p>
@@ -76,7 +76,7 @@ irm https://raw.githubusercontent.com/omid-io/antigravity-account-monitor/master
 
 ### Option 2: 1-Line npm / npx (Zero Clone Needed)
 
-Install via npm registry with a single command:
+Install via npm registry (legacy package name `antigravity-account-switcher`) with a single command:
 ```powershell
 npx antigravity-account-switcher install
 ```
@@ -95,7 +95,7 @@ npx antigravity-account-switcher status
 
 ```powershell
 git clone https://github.com/omid-io/antigravity-account-monitor.git
-cd antigravity-account-switcher
+cd antigravity-account-monitor
 npm run install-plugin
 ```
 
