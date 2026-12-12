@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/banner.webp" alt="Antigravity Account Monitor — Track quotas. Switch cleanly." width="100%" />
+  <img src="assets/banner.webp?v=1.4.0" alt="Antigravity Account Monitor — Track quotas. Switch cleanly." width="100%" />
   <br />
   <h1>Antigravity Account Monitor</h1>
   <p><strong>Track live quotas, offline reset countdowns, and switch Google accounts cleanly inside Google Antigravity.</strong></p>
@@ -32,7 +32,7 @@ By default (**Monitor Mode**), it **never reads, copies, or swaps OAuth tokens**
 For users who want 1-click in-app switching without opening Chrome, an **optional `Instant Swap` toggle** (off by default) can be enabled in the footer after a clear notice.
 
 <div align="center">
-  <img src="assets/preview.webp" alt="Antigravity Account Monitor - In-App Glassmorphic Modal & Quota Dashboard" width="85%" style="max-width: 720px;" />
+  <img src="assets/preview.webp?v=1.4.0" alt="Antigravity Account Monitor - In-App Glassmorphic Modal & Quota Dashboard" width="85%" style="max-width: 720px;" />
   <p><em>In-app glassmorphic monitor with live active quota telemetry, offline reset countdowns, official Add/Switch buttons, and optional Instant Swap toggle.</em></p>
 </div>
 

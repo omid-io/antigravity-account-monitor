@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/banner.webp" alt="Antigravity Account Monitor — رصد هوشمند سهمیه اکانت‌ها" width="100%" />
+  <img src="assets/banner.webp?v=1.4.0" alt="Antigravity Account Monitor — رصد هوشمند سهمیه اکانت‌ها" width="100%" />
   <br />
   <h1>Antigravity Account Monitor (نسخه فارسی)</h1>
   <p><strong>رصد زنده سهمیه ۵ ساعته و هفتگی، تایمر آفلاین ریست و مدیریت تمیز اکانت‌ها از داخل Antigravity</strong></p>
@@ -32,7 +32,7 @@
 برای کاربرانی که سوییچ ۱-کلیکی داخل برنامه را ترجیح می‌دهند، یک تاگل اختیاری **`Instant Swap`** (پیش‌فرض خاموش) در فوتر قرار دارد که پس از نمایش توضیح، امکان سوییچ سریع محلی (با رمزنگاری DPAPI) را فعال می‌کند.
 
 <div align="center">
-  <img src="assets/preview.webp" alt="پیش‌نمایش Antigravity Account Monitor" width="85%" style="max-width: 720px;" />
+  <img src="assets/preview.webp?v=1.4.0" alt="پیش‌نمایش Antigravity Account Monitor" width="85%" style="max-width: 720px;" />
   <p><em>پنل گلس‌مورفیک با تلمتری زنده اکانت فعال، تایمر آفلاین اکانت‌های دیگر، دکمه‌های رسمی Add/Switch و تاگل اختیاری Instant Swap.</em></p>
 </div>
 
