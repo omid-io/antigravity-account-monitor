@@ -27,11 +27,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/omid-io/antigravity-account-switcher.git"
+    "url": "git+https://github.com/omid-io/antigravity-account-monitor.git"
   },
-  "homepage": "https://github.com/omid-io/antigravity-account-switcher#readme",
+  "homepage": "https://github.com/omid-io/antigravity-account-monitor#readme",
   "bugs": {
-    "url": "https://github.com/omid-io/antigravity-account-switcher/issues"
+    "url": "https://github.com/omid-io/antigravity-account-monitor/issues"
   },
   "keywords": [
     "antigravity",

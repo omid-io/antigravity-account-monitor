@@ -7,8 +7,8 @@
     <a href="README.md">English</a> · <strong>فارسی</strong>
   </p>
   <p>
-    <a href="https://github.com/omid-io/antigravity-account-switcher"><img src="https://img.shields.io/github/last-commit/omid-io/antigravity-account-switcher?style=flat-square&label=آخرین%20کامیت" alt="Last commit" /></a>
-    <a href="https://github.com/omid-io/antigravity-account-switcher/blob/master/LICENSE"><img src="https://img.shields.io/github/license/omid-io/antigravity-account-switcher?style=flat-square" alt="MIT License" /></a>
+    <a href="https://github.com/omid-io/antigravity-account-monitor"><img src="https://img.shields.io/github/last-commit/omid-io/antigravity-account-monitor?style=flat-square&label=آخرین%20کامیت" alt="Last commit" /></a>
+    <a href="https://github.com/omid-io/antigravity-account-monitor/blob/master/LICENSE"><img src="https://img.shields.io/github/license/omid-io/antigravity-account-monitor?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/سیستم%20عامل-ویندوز-0078D6?style=flat-square&logo=windows11&logoColor=white" alt="Windows" />
     <img src="https://img.shields.io/badge/Node.js-22.4%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22.4 or newer" />
   </p>
@@ -78,7 +78,7 @@ npx antigravity-account-switcher status
 ### روش ۲: نصب از سورس‌کد گیت‌هاب
 
 ```powershell
-git clone https://github.com/omid-io/antigravity-account-switcher.git
+git clone https://github.com/omid-io/antigravity-account-monitor.git
 cd antigravity-account-switcher
 npm run install-plugin
 ```

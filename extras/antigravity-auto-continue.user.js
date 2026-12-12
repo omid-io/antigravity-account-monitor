@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         Antigravity OAuth Auto-Continue (Optional)
-// @namespace    https://github.com/omid-io/antigravity-account-switcher
+// @namespace    https://github.com/omid-io/antigravity-account-monitor
 // @version      1.0.0
 // @description  Optional helper that auto-clicks "Continue" on Google OAuth consent screens initiated by Google Antigravity.
 // @match        https://accounts.google.com/*

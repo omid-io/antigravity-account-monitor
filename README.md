@@ -7,8 +7,8 @@
     <strong>English</strong> · <a href="README.fa.md">فارسی</a>
   </p>
   <p>
-    <a href="https://github.com/omid-io/antigravity-account-switcher"><img src="https://img.shields.io/github/last-commit/omid-io/antigravity-account-switcher?style=flat-square&label=last%20commit" alt="Last commit" /></a>
-    <a href="https://github.com/omid-io/antigravity-account-switcher/blob/master/LICENSE"><img src="https://img.shields.io/github/license/omid-io/antigravity-account-switcher?style=flat-square" alt="MIT License" /></a>
+    <a href="https://github.com/omid-io/antigravity-account-monitor"><img src="https://img.shields.io/github/last-commit/omid-io/antigravity-account-monitor?style=flat-square&label=last%20commit" alt="Last commit" /></a>
+    <a href="https://github.com/omid-io/antigravity-account-monitor/blob/master/LICENSE"><img src="https://img.shields.io/github/license/omid-io/antigravity-account-monitor?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Platform-Windows-0078D6?style=flat-square&logo=windows11&logoColor=white" alt="Windows" />
     <img src="https://img.shields.io/badge/Node.js-22.4%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22.4 or newer recommended" />
   </p>
@@ -71,7 +71,7 @@ Only the **active account** is queried through Antigravity's local Language Serv
 Install or update directly from PowerShell with zero prerequisites (no npm, git, or clone needed):
 
 ```powershell
-irm https://raw.githubusercontent.com/omid-io/antigravity-account-switcher/master/install.ps1 | iex
+irm https://raw.githubusercontent.com/omid-io/antigravity-account-monitor/master/install.ps1 | iex
 ```
 
 ### Option 2: 1-Line npm / npx (Zero Clone Needed)
@@ -94,7 +94,7 @@ npx antigravity-account-switcher status
 ### Option 3: Install from source
 
 ```powershell
-git clone https://github.com/omid-io/antigravity-account-switcher.git
+git clone https://github.com/omid-io/antigravity-account-monitor.git
 cd antigravity-account-switcher
 npm run install-plugin
 ```
