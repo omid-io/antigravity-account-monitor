@@ -9,6 +9,7 @@ import { getAllAccountsQuotaSummary, fetchActiveQuota } from './quota-poller.js'
 import { checkForUpdates } from './update-checker.js';
 import { installBootloaderToAsar, inspectBootloaderState } from './asar-healer.js';
 import { createLoginHintStore } from './oauth-hint.js';
+import { createAutoContinueStore, buildAutoContinueScript } from './auto-continue.js';
 import { logger } from './logger.js';
 
 process.on('uncaughtException', (err) => {
@@ -29,8 +30,46 @@ const PORT = 51444;
 const HOST = '127.0.0.1';
 
 let isSwitchingInProgress = false;
-let pendingAutoContinueUntil = 0;
+const autoContinueStore = createAutoContinueStore(30_000);
 const loginHintStore = createLoginHintStore(120_000);
+let autoContinueProbeTimers = [];
+
+function clearAutoContinueProbeTimers() {
+  for (const t of autoContinueProbeTimers) clearTimeout(t);
+  autoContinueProbeTimers = [];
+}
+
+async function dispatchAutoContinueWatcher(cdp, triggerReason = 'loadEventFired') {
+  const session = autoContinueStore.getActive();
+  if (!session || !cdp || !cdp.isConnected) return false;
+
+  const remainingMs = Math.max(2000, session.expiresAt - Date.now());
+  const script = buildAutoContinueScript(session, `http://${HOST}:${PORT}`, {
+    maxDurationMs: remainingMs,
+  });
+
+  try {
+    const result = await cdp.evaluate(script, true, 3000);
+    const status = result?.status || (result === false ? 'skipped' : 'dispatched');
+    logger.info('sidecar', `[AUTO_CONTINUE] (${triggerReason}) watcher=${status} id=${session.id}`);
+    return status !== 'skipped';
+  } catch (err) {
+    logger.warn('sidecar', `[AUTO_CONTINUE] (${triggerReason}) failed: ${err.message}`);
+    return false;
+  }
+}
+
+function scheduleAutoContinueProbes(cdp) {
+  clearAutoContinueProbeTimers();
+  for (const delayMs of [1200, 3200, 6000]) {
+    const timer = setTimeout(() => {
+      if (autoContinueStore.getActive()) {
+        void dispatchAutoContinueWatcher(cdp, `probe_${delayMs}ms`);
+      }
+    }, delayMs);
+    autoContinueProbeTimers.push(timer);
+  }
+}
 
 async function triggerAuthLogoutAndReload(cdp, skipEvalLogout = false) {
   if (!skipEvalLogout) {
@@ -133,8 +172,9 @@ export async function executeAccountSwitch(targetId, cdp, loggedOutInRenderer = 
 
     // Step 3: Trigger official AuthLogout and reload to Antigravity's Sign-In view
     if (cdp && cdp.isConnected) {
-      pendingAutoContinueUntil = Date.now() + 20_000;
+      autoContinueStore.arm('oauth-switch', 30_000);
       await triggerAuthLogoutAndReload(cdp, loggedOutInRenderer);
+      scheduleAutoContinueProbes(cdp);
     } else {
       logger.warn('sidecar', '[SWITCH_NO_CDP] CDP bridge not connected; cannot trigger AuthLogout automatically.');
     }
@@ -288,8 +328,9 @@ async function main() {
         try { snapshotCurrentSession(); } catch {}
 
         // 2. Instruct renderer to log out (if not already done in renderer) and show login page
-        pendingAutoContinueUntil = Date.now() + 20_000;
+        autoContinueStore.arm('add-account', 30_000);
         await triggerAuthLogoutAndReload(cdp, Boolean(body?.loggedOutInRenderer));
+        scheduleAutoContinueProbes(cdp);
 
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, message: 'Logged out. Please log in with the new account.' }));
@@ -384,8 +425,42 @@ async function main() {
 
       if (pathname === '/api/pending-login-hint' && req.method === 'GET') {
         const email = loginHintStore.get();
+        if (autoContinueStore.markOAuthOpened()) {
+          clearAutoContinueProbeTimers();
+          logger.info('sidecar', '[AUTO_CONTINUE] Google OAuth URL opened in external browser; watcher cleared.');
+        }
         res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify({ ok: true, email }));
+        return;
+      }
+
+      if (pathname === '/api/auto-continue-result' && req.method === 'POST') {
+        if (body?.clicked) {
+          const rec = autoContinueStore.recordClick({
+            id: body.id,
+            label: body.label || '',
+            tier: body.tier || 'fallback',
+            done: Boolean(body.done),
+          });
+          if (rec.completed) {
+            clearAutoContinueProbeTimers();
+          }
+          logger.info(
+            'sidecar',
+            `[AUTO_CONTINUE] Clicked tier=${body.tier || 'fallback'} label="${body.label || ''}" path=${body.path || '/'} elapsed=${body.elapsedMs || 0}ms completed=${rec.completed}`
+          );
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, ...rec }));
+          return;
+        }
+        if (body?.timeout) {
+          logger.warn(
+            'sidecar',
+            `[AUTO_CONTINUE] Timeout id=${body.id || 'unknown'} isAuthScreen=${Boolean(body.isAuthScreen)} path=${body.path || '/'} buttons=${JSON.stringify(body.buttons || [])}`
+          );
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
         return;
       }
 
@@ -498,35 +573,14 @@ async function main() {
     // Only listen for real Page.loadEventFired (never spam with Page.navigatedWithinDocument)
     if (data.method === 'Page.loadEventFired') {
       if (pageLoadDebounce) clearTimeout(pageLoadDebounce);
+      const debounceMs = autoContinueStore.getActive() ? 350 : 1200;
       pageLoadDebounce = setTimeout(async () => {
         logger.info('sidecar', 'Page loadEventFired detected. Syncing session & injecting UI.');
         try { syncActiveSession(); } catch {}
         await injectUI();
 
-        if (Date.now() < pendingAutoContinueUntil) {
-          pendingAutoContinueUntil = 0;
-          try {
-            const clicked = await cdp.evaluate(`(() => {
-              if (window.__agyAutoContinueDispatched) return false;
-              window.__agyAutoContinueDispatched = true;
-              let attempts = 0;
-              const timer = setInterval(() => {
-                attempts++;
-                const btns = Array.from(document.querySelectorAll('button, [role="button"]'));
-                const googleBtn = btns.find((b) => /continue with google|sign in with google/i.test((b.innerText || b.textContent || '').trim()));
-                if (googleBtn && !googleBtn.disabled) {
-                  clearInterval(timer);
-                  googleBtn.click();
-                  return;
-                }
-                if (attempts >= 30) clearInterval(timer);
-              }, 200);
-              return true;
-            })()`, true, 3000);
-            logger.info('sidecar', `[AUTO_CONTINUE] Sign-In Continue watcher dispatched=${Boolean(clicked)}`);
-          } catch (err) {
-            logger.warn('sidecar', `[AUTO_CONTINUE] Failed to dispatch: ${err.message}`);
-          }
+        if (autoContinueStore.getActive()) {
+          await dispatchAutoContinueWatcher(cdp, 'loadEventFired');
         } else {
           // For newly added accounts, fetch active profile metadata (avatar/plan) once LanguageServer settles
           const activeProf = listProfiles().find(p => p.isActive);
@@ -536,7 +590,7 @@ async function main() {
             }, 2500);
           }
         }
-      }, 1200);
+      }, debounceMs);
     }
   });
 
