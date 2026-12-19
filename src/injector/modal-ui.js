@@ -119,7 +119,7 @@
           <div class="agy-header-title-cluster">
             <div class="agy-header-title-row">
               <span class="agy-brand-title">Account Monitor</span>
-              <a id="agy-version-tag" class="agy-version-tag" href="https://github.com/omid-io/antigravity-account-monitor" target="_blank" rel="noopener noreferrer" title="View on GitHub">v1.4.1</a>
+              <a id="agy-version-tag" class="agy-version-tag" href="https://github.com/omid-io/antigravity-account-monitor" target="_blank" rel="noopener noreferrer" title="View on GitHub">v1.4.2</a>
               <div id="agy-update-pill" class="agy-update-pill" style="display:none;" title="Click to view update details">
                 <span class="agy-update-dot"></span>
                 <span id="agy-update-text">Update</span>
@@ -619,8 +619,10 @@
             ${standbyAccounts.map(acc => {
               const fivePct = typeof acc.fiveHourPercent === 'number' ? acc.fiveHourPercent : (acc.remainingPercent || 100);
               const fiveLvl = fivePct > 50 ? 'healthy' : (fivePct > 20 ? 'warning' : 'critical');
+              const fiveCountdown = acc.fiveHourCountdownText || acc.resetCountdownText || 'Ready';
               const wkPct = typeof acc.weeklyPercent === 'number' ? acc.weeklyPercent : 100;
               const wkLvl = wkPct > 50 ? 'healthy' : (wkPct > 20 ? 'warning' : 'critical');
+              const wkCountdown = acc.weeklyCountdownText || 'Active';
               const emailDisplay = (acc.email || '').replace(/@(gmail|googlemail)\.com$/i, '');
               const plan = (acc.plan || 'Free').toUpperCase();
               const planClass = getPlanClass(acc.plan);
@@ -637,7 +639,7 @@
                         </div>
                         <span class="agy-status-pip ${needsRelogin ? 'critical' : 'ready'}"></span>
                       </div>
-                      <span class="agy-standby-username" title="${acc.email}">${emailDisplay}</span>
+                      <span class="agy-standby-username" title="${escapeHtml(acc.email)}">${escapeHtml(emailDisplay)}</span>
                       <span class="agy-mini-badge ${planClass}">${plan}</span>
                     </div>
 
@@ -658,18 +660,24 @@
 
                   <!-- Row 2: Extended Balanced Telemetry Strip -->
                   <div class="agy-standby-telemetry-strip">
-                    <div class="agy-telemetry-half" title="${acc.fiveHourDesc || '5-Hour Quota: ' + fivePct + '%'}">
-                      <span class="agy-telemetry-name">5H</span>
-                      ${renderContinuousBar(fivePct, fiveLvl, false)}
-                      <span class="agy-telemetry-readout ${fiveLvl}">${fivePct}%</span>
+                    <div class="agy-telemetry-half" title="${escapeHtml(acc.fiveHourDesc || '5-Hour Quota: ' + fivePct + '% • ' + fiveCountdown)}">
+                      <div class="agy-telemetry-row">
+                        <span class="agy-telemetry-name">5H</span>
+                        ${renderContinuousBar(fivePct, fiveLvl, false)}
+                        <span class="agy-telemetry-readout ${fiveLvl}">${fivePct}%</span>
+                      </div>
+                      <span class="agy-telemetry-countdown">${escapeHtml(fiveCountdown)}</span>
                     </div>
 
                     <div class="agy-telemetry-center-divider"></div>
 
-                    <div class="agy-telemetry-half" title="${acc.weeklyDesc || 'Weekly Pool: ' + wkPct + '%'}">
-                      <span class="agy-telemetry-name">WK</span>
-                      ${renderContinuousBar(wkPct, wkLvl, false)}
-                      <span class="agy-telemetry-readout ${wkLvl}">${wkPct}%</span>
+                    <div class="agy-telemetry-half" title="${escapeHtml(acc.weeklyDesc || 'Weekly Pool: ' + wkPct + '% • ' + wkCountdown)}">
+                      <div class="agy-telemetry-row">
+                        <span class="agy-telemetry-name">WK</span>
+                        ${renderContinuousBar(wkPct, wkLvl, false)}
+                        <span class="agy-telemetry-readout ${wkLvl}">${wkPct}%</span>
+                      </div>
+                      <span class="agy-telemetry-countdown">${escapeHtml(wkCountdown)}</span>
                     </div>
                   </div>
                 </div>

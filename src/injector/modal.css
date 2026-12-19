@@ -1223,14 +1223,34 @@ body.dark .agy-standby-telemetry-strip {
 
 .agy-telemetry-half {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 3px;
   flex: 1;
   font-family: ui-monospace, SFMono-Regular, monospace;
   font-size: 9.5px;
   font-weight: 700;
   min-width: 0;
+}
+
+.agy-telemetry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.agy-telemetry-countdown {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1.15;
+  color: var(--agy-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .agy-telemetry-name {
@@ -1278,7 +1298,7 @@ body.dark .agy-telemetry-readout.critical {
 
 .agy-telemetry-center-divider {
   width: 1px;
-  height: 12px;
+  height: 24px;
   background: var(--agy-card-border);
   flex-shrink: 0;
 }
