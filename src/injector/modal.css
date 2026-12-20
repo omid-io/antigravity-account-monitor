@@ -1221,6 +1221,15 @@ body.dark .agy-standby-telemetry-strip {
   border-color: rgba(255, 255, 255, 0.05);
 }
 
+.agy-standby-telemetry-strip.weekly-only {
+  gap: 0;
+}
+
+.agy-standby-telemetry-strip.weekly-only .agy-telemetry-countdown {
+  display: flex;
+  justify-content: space-between;
+}
+
 .agy-telemetry-half {
   display: flex;
   flex-direction: column;

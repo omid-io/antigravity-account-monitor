@@ -119,7 +119,7 @@
           <div class="agy-header-title-cluster">
             <div class="agy-header-title-row">
               <span class="agy-brand-title">Account Monitor</span>
-              <a id="agy-version-tag" class="agy-version-tag" href="https://github.com/omid-io/antigravity-account-monitor" target="_blank" rel="noopener noreferrer" title="View on GitHub">v1.4.2</a>
+              <a id="agy-version-tag" class="agy-version-tag" href="https://github.com/omid-io/antigravity-account-monitor" target="_blank" rel="noopener noreferrer" title="View on GitHub">v1.4.3</a>
               <div id="agy-update-pill" class="agy-update-pill" style="display:none;" title="Click to view update details">
                 <span class="agy-update-dot"></span>
                 <span id="agy-update-text">Update</span>
@@ -375,7 +375,7 @@
           next.fiveHourCountdownText = cd5.text;
           changed = true;
         }
-        if (cd5.isExpired && next.fiveHourPercent < 100) {
+        if (cd5.isExpired && typeof next.fiveHourPercent === 'number' && next.fiveHourPercent < 100) {
           next.fiveHourFraction = 1.0;
           next.fiveHourPercent = 100;
           next.fiveHourResetTime = null;
@@ -518,19 +518,28 @@
 
     const getPlanClass = (planRaw) => {
       const p = (planRaw || 'Free').toLowerCase();
-      if (p.includes('pro')) return 'pro';
-      if (p.includes('team') || p.includes('ultimate')) return 'teams';
+      if (p.includes('ultra') || p.includes('team') || p.includes('enterprise')) return 'teams';
+      if (p.includes('pro') || p.includes('plus')) return 'pro';
       return 'free';
     };
 
     // --- 1. RENDER BENTO HERO COCKPIT (Active Live Session) ---
-    const heroFiveHourPct = typeof activeAccount.fiveHourPercent === 'number' ? activeAccount.fiveHourPercent : (activeAccount.remainingPercent || 100);
-    const heroFiveHourLevel = heroFiveHourPct > 50 ? 'healthy' : (heroFiveHourPct > 20 ? 'warning' : 'critical');
-    const heroWeeklyPct = typeof activeAccount.weeklyPercent === 'number' ? activeAccount.weeklyPercent : 100;
-    const heroWeeklyLevel = heroWeeklyPct > 50 ? 'healthy' : (heroWeeklyPct > 20 ? 'warning' : 'critical');
     const heroDisplayEmail = (activeAccount.email || '').replace(/@(gmail|googlemail)\.com$/i, '');
     const heroPlan = (activeAccount.plan || 'Free').toUpperCase();
     const heroPlanClass = getPlanClass(activeAccount.plan);
+    const heroHasFiveHour = typeof activeAccount.hasFiveHourLimit === 'boolean'
+      ? activeAccount.hasFiveHourLimit
+      : (heroPlanClass !== 'free');
+    const heroFiveHourPct = heroHasFiveHour
+      ? (typeof activeAccount.fiveHourPercent === 'number' ? activeAccount.fiveHourPercent : (typeof activeAccount.remainingPercent === 'number' ? activeAccount.remainingPercent : 100))
+      : null;
+    const heroFiveHourLevel = heroFiveHourPct !== null
+      ? (heroFiveHourPct > 50 ? 'healthy' : (heroFiveHourPct > 20 ? 'warning' : 'critical'))
+      : 'healthy';
+    const heroWeeklyPct = typeof activeAccount.weeklyPercent === 'number' ? activeAccount.weeklyPercent : 100;
+    const heroWeeklyLevel = heroWeeklyPct > 50 ? 'healthy' : (heroWeeklyPct > 20 ? 'warning' : 'critical');
+    const heroWeeklyLabel = heroHasFiveHour ? 'Weekly Pool' : 'Weekly Limit';
+    const heroWeeklyTitle = escapeHtml(activeAccount.weeklyDesc || activeAccount.tierName || '');
 
     const heroCockpitHtml = `
       <div class="agy-hero-cockpit">
@@ -544,8 +553,8 @@
             </div>
             <div class="agy-cockpit-identity">
               <div class="agy-cockpit-name-row">
-                <span class="agy-cockpit-username" title="${activeAccount.email}">${heroDisplayEmail}</span>
-                <span class="agy-foil-badge ${heroPlanClass}">${heroPlan}</span>
+                <span class="agy-cockpit-username" title="${escapeHtml(activeAccount.email)}">${escapeHtml(heroDisplayEmail)}</span>
+                <span class="agy-foil-badge ${heroPlanClass}" title="${escapeHtml(activeAccount.tierName || activeAccount.plan || 'Free')}">${escapeHtml(heroPlan)}</span>
               </div>
             </div>
           </div>
@@ -557,8 +566,9 @@
 
         <!-- Telemetry Gauges (Segmented LED Bars) -->
         <div class="agy-cockpit-telemetry">
+          ${heroHasFiveHour ? `
           <!-- 5-Hour Session Meter -->
-          <div class="agy-telemetry-gauge-card" title="${activeAccount.fiveHourDesc || ''}">
+          <div class="agy-telemetry-gauge-card" title="${escapeHtml(activeAccount.fiveHourDesc || '')}">
             <div class="agy-gauge-top">
               <div class="agy-gauge-title">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -569,14 +579,15 @@
               </div>
               <div class="agy-gauge-readout">
                 <span class="agy-gauge-pct ${heroFiveHourLevel}">${heroFiveHourPct}%</span>
-                <span class="agy-gauge-countdown">${activeAccount.fiveHourCountdownText || activeAccount.resetCountdownText || 'Ready'}</span>
+                <span class="agy-gauge-countdown">${escapeHtml(activeAccount.fiveHourCountdownText || activeAccount.resetCountdownText || 'Ready')}</span>
               </div>
             </div>
             ${renderContinuousBar(heroFiveHourPct, heroFiveHourLevel, true)}
           </div>
+          ` : ''}
 
           <!-- Weekly Horizon Meter -->
-          <div class="agy-telemetry-gauge-card" title="${activeAccount.weeklyDesc || ''}">
+          <div class="agy-telemetry-gauge-card" title="${heroWeeklyTitle}">
             <div class="agy-gauge-top">
               <div class="agy-gauge-title">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -585,11 +596,11 @@
                   <line x1="8" y1="2" x2="8" y2="6"></line>
                   <line x1="3" y1="10" x2="21" y2="10"></line>
                 </svg>
-                <span>Weekly Pool</span>
+                <span>${heroWeeklyLabel}</span>
               </div>
               <div class="agy-gauge-readout">
                 <span class="agy-gauge-pct ${heroWeeklyLevel}">${heroWeeklyPct}%</span>
-                <span class="agy-gauge-countdown">${activeAccount.weeklyCountdownText || 'Active'}</span>
+                <span class="agy-gauge-countdown">${escapeHtml(activeAccount.weeklyCountdownText || 'Active')}</span>
               </div>
             </div>
             ${renderContinuousBar(heroWeeklyPct, heroWeeklyLevel, true)}
@@ -617,15 +628,22 @@
 
           <div class="agy-standby-list">
             ${standbyAccounts.map(acc => {
-              const fivePct = typeof acc.fiveHourPercent === 'number' ? acc.fiveHourPercent : (acc.remainingPercent || 100);
-              const fiveLvl = fivePct > 50 ? 'healthy' : (fivePct > 20 ? 'warning' : 'critical');
-              const fiveCountdown = acc.fiveHourCountdownText || acc.resetCountdownText || 'Ready';
-              const wkPct = typeof acc.weeklyPercent === 'number' ? acc.weeklyPercent : 100;
-              const wkLvl = wkPct > 50 ? 'healthy' : (wkPct > 20 ? 'warning' : 'critical');
-              const wkCountdown = acc.weeklyCountdownText || 'Active';
               const emailDisplay = (acc.email || '').replace(/@(gmail|googlemail)\.com$/i, '');
               const plan = (acc.plan || 'Free').toUpperCase();
               const planClass = getPlanClass(acc.plan);
+              const hasFiveHour = typeof acc.hasFiveHourLimit === 'boolean'
+                ? acc.hasFiveHourLimit
+                : (planClass !== 'free');
+              const fivePct = hasFiveHour
+                ? (typeof acc.fiveHourPercent === 'number' ? acc.fiveHourPercent : (typeof acc.remainingPercent === 'number' ? acc.remainingPercent : 100))
+                : null;
+              const fiveLvl = fivePct !== null
+                ? (fivePct > 50 ? 'healthy' : (fivePct > 20 ? 'warning' : 'critical'))
+                : 'healthy';
+              const fiveCountdown = hasFiveHour ? (acc.fiveHourCountdownText || acc.resetCountdownText || 'Ready') : '';
+              const wkPct = typeof acc.weeklyPercent === 'number' ? acc.weeklyPercent : 100;
+              const wkLvl = wkPct > 50 ? 'healthy' : (wkPct > 20 ? 'warning' : 'critical');
+              const wkCountdown = acc.weeklyCountdownText || 'Active';
               const needsRelogin = acc.status === 'needs_relogin';
 
               return `
@@ -640,7 +658,7 @@
                         <span class="agy-status-pip ${needsRelogin ? 'critical' : 'ready'}"></span>
                       </div>
                       <span class="agy-standby-username" title="${escapeHtml(acc.email)}">${escapeHtml(emailDisplay)}</span>
-                      <span class="agy-mini-badge ${planClass}">${plan}</span>
+                      <span class="agy-mini-badge ${planClass}" title="${escapeHtml(acc.tierName || acc.plan || 'Free')}">${escapeHtml(plan)}</span>
                     </div>
 
                     <div class="agy-standby-actions-cluster">
@@ -659,7 +677,8 @@
                   </div>
 
                   <!-- Row 2: Extended Balanced Telemetry Strip -->
-                  <div class="agy-standby-telemetry-strip">
+                  <div class="agy-standby-telemetry-strip${hasFiveHour ? '' : ' weekly-only'}">
+                    ${hasFiveHour ? `
                     <div class="agy-telemetry-half" title="${escapeHtml(acc.fiveHourDesc || '5-Hour Quota: ' + fivePct + '% • ' + fiveCountdown)}">
                       <div class="agy-telemetry-row">
                         <span class="agy-telemetry-name">5H</span>
@@ -670,14 +689,15 @@
                     </div>
 
                     <div class="agy-telemetry-center-divider"></div>
+                    ` : ''}
 
-                    <div class="agy-telemetry-half" title="${escapeHtml(acc.weeklyDesc || 'Weekly Pool: ' + wkPct + '% • ' + wkCountdown)}">
+                    <div class="agy-telemetry-half" title="${escapeHtml(acc.weeklyDesc || 'Weekly Limit: ' + wkPct + '% • ' + wkCountdown)}">
                       <div class="agy-telemetry-row">
-                        <span class="agy-telemetry-name">WK</span>
+                        <span class="agy-telemetry-name">${hasFiveHour ? 'WK' : 'WEEKLY'}</span>
                         ${renderContinuousBar(wkPct, wkLvl, false)}
                         <span class="agy-telemetry-readout ${wkLvl}">${wkPct}%</span>
                       </div>
-                      <span class="agy-telemetry-countdown">${escapeHtml(wkCountdown)}</span>
+                      <span class="agy-telemetry-countdown">${escapeHtml(wkCountdown)}${hasFiveHour ? '' : '<span>Weekly only</span>'}</span>
                     </div>
                   </div>
                 </div>

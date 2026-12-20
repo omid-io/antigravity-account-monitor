@@ -36,11 +36,29 @@ export function calculateResetCountdown(resetTimeIso) {
   return { text: `Resets in ${text}`, isExpired: false, minutesLeft: totalMinutes };
 }
 
-function extractPlanName(u = {}) {
-  const tier = u.planStatus?.planInfo?.teamsTier || '';
+/**
+ * Extracts normalized plan name from GetUserStatus userStatus payload.
+ * Prefers Google's authoritative `userTier` over legacy Codeium `planStatus.planInfo`.
+ */
+export function extractPlanName(u = {}) {
+  const tierId = String(u.userTier?.id || '').toLowerCase();
+  const tierName = String(u.userTier?.name || '').toLowerCase();
+  const combinedTier = `${tierId} ${tierName}`.trim();
+
+  if (combinedTier) {
+    if (combinedTier.includes('ultra')) return 'Ultra';
+    if (combinedTier.includes('enterprise')) return 'Enterprise';
+    if (combinedTier.includes('team')) return 'Teams';
+    if (combinedTier.includes('free') || combinedTier.includes('starter')) return 'Free';
+    if (combinedTier.includes('pro') || combinedTier.includes('plus')) return 'Pro';
+    if (u.userTier?.name) return String(u.userTier.name).trim();
+  }
+
+  const tier = String(u.planStatus?.planInfo?.teamsTier || '');
   let plan = u.planStatus?.planInfo?.planName || '';
   if (!plan) {
-    if (tier.includes('PRO') || tier.includes('PLUS')) plan = 'Pro';
+    if (tier.includes('ULTRA')) plan = 'Ultra';
+    else if (tier.includes('PRO') || tier.includes('PLUS')) plan = 'Pro';
     else if (tier.includes('TEAMS')) plan = 'Teams';
     else if (tier.includes('ENTERPRISE')) plan = 'Enterprise';
     else plan = 'Free';
@@ -48,7 +66,7 @@ function extractPlanName(u = {}) {
   return plan;
 }
 
-function parseQuotaResponses(statusRes, quotaRes) {
+export function parseQuotaResponses(statusRes, quotaRes) {
   if (statusRes.status === 401 || statusRes.status === 403) {
     return { error: 'Unauthorized or session revoked', needsRelogin: true };
   }
@@ -59,18 +77,25 @@ function parseQuotaResponses(statusRes, quotaRes) {
     return { error: 'Failed to retrieve active session', needsRelogin: false };
   }
 
+  const plan = extractPlanName(u);
+  const tierId = u.userTier?.id || '';
+  const tierName = u.userTier?.name || '';
+
   let fiveHourQuota = 1.0;
   let fiveHourResetTime = null;
   let fiveHourDesc = '';
+  let hasFiveHourLimit = plan !== 'Free';
   let weeklyQuota = 1.0;
   let weeklyResetTime = null;
   let weeklyDesc = '';
+  let sawQuotaBuckets = false;
 
   if (quotaRes && quotaRes.ok) {
     const quotaData = quotaRes.data || {};
     const groups = quotaData.groups || quotaData.response?.groups || [];
     const geminiGroup = groups.find(g => g.displayName && g.displayName.includes('Gemini')) || groups[0];
-    if (geminiGroup && geminiGroup.buckets) {
+    if (geminiGroup && Array.isArray(geminiGroup.buckets) && geminiGroup.buckets.length > 0) {
+      sawQuotaBuckets = true;
       const weeklyBucket = geminiGroup.buckets.find(b => b.window === 'weekly' || b.bucketId === 'gemini-weekly');
       const fiveHourBucket = geminiGroup.buckets.find(b => b.window === '5h' || b.bucketId === 'gemini-5h');
       if (weeklyBucket) {
@@ -79,19 +104,25 @@ function parseQuotaResponses(statusRes, quotaRes) {
         weeklyDesc = weeklyBucket.description || '';
       }
       if (fiveHourBucket) {
+        hasFiveHourLimit = true;
         fiveHourQuota = typeof fiveHourBucket.remainingFraction === 'number' ? fiveHourBucket.remainingFraction : 1.0;
         fiveHourResetTime = fiveHourBucket.resetTime || null;
         fiveHourDesc = fiveHourBucket.description || '';
+      } else if (weeklyBucket) {
+        hasFiveHourLimit = false;
+        fiveHourQuota = null;
+        fiveHourResetTime = null;
+        fiveHourDesc = '';
       }
     }
   }
 
-  if (fiveHourResetTime === null && weeklyResetTime === null) {
+  if (!sawQuotaBuckets && fiveHourResetTime === null && weeklyResetTime === null) {
     const configs = u.cascadeModelConfigData?.clientModelConfigs || [];
     const flashModel = configs.find(c => c.modelId && c.modelId.includes('flash') && c.quotaInfo && typeof c.quotaInfo.remainingFraction === 'number')
                     || configs.find(c => c.quotaInfo && typeof c.quotaInfo.remainingFraction === 'number');
     const weeklyModel = configs.find(c => c.modelId && (c.modelId.includes('claude') || c.modelId.includes('thinking') || c.modelId.includes('sonnet')) && c.quotaInfo && typeof c.quotaInfo.remainingFraction === 'number');
-    if (flashModel && flashModel.quotaInfo) {
+    if (flashModel && flashModel.quotaInfo && hasFiveHourLimit) {
       fiveHourQuota = flashModel.quotaInfo.remainingFraction;
       fiveHourResetTime = flashModel.quotaInfo.resetTime || null;
     }
@@ -104,7 +135,10 @@ function parseQuotaResponses(statusRes, quotaRes) {
   return {
     email: u.email || '',
     name: u.name || '',
-    plan: extractPlanName(u),
+    plan,
+    tierId,
+    tierName,
+    hasFiveHourLimit,
     profilePictureUrl: u.profilePictureUrl || u.avatarUrl || u.picture || u.photoUrl || '',
     fiveHourQuota,
     fiveHourResetTime,
@@ -152,20 +186,8 @@ export async function fetchActiveQuota(cdp) {
         }
 
         const statusData = statusRes.ok ? await statusRes.json() : {};
-        const u = statusData.userStatus || {};
-
-        if (!statusRes.ok || (!u.email && statusData.error)) {
-          return { error: 'Failed to retrieve active session', needsRelogin: false };
-        }
-
-        // 2. Fetch Official Quota Summary (Gemini Weekly & 5-Hour rolling buckets)
-        let fiveHourQuota = 1.0;
-        let fiveHourResetTime = null;
-        let fiveHourDesc = '';
-        let weeklyQuota = 1.0;
-        let weeklyResetTime = null;
-        let weeklyDesc = '';
-
+        let quotaData = {};
+        let quotaOk = false;
         try {
           const quotaRes = await fetch('https://127.0.0.1:' + port + '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary', {
             method: 'POST',
@@ -173,75 +195,27 @@ export async function fetchActiveQuota(cdp) {
             body: JSON.stringify({})
           });
           if (quotaRes.ok) {
-            const quotaData = await quotaRes.json();
-            const groups = quotaData.groups || quotaData.response?.groups || [];
-            // Primary group is Gemini Models (or first group)
-            const geminiGroup = groups.find(g => g.displayName && g.displayName.includes('Gemini')) || groups[0];
-            if (geminiGroup && geminiGroup.buckets) {
-              const weeklyBucket = geminiGroup.buckets.find(b => b.window === 'weekly' || b.bucketId === 'gemini-weekly');
-              const fiveHourBucket = geminiGroup.buckets.find(b => b.window === '5h' || b.bucketId === 'gemini-5h');
-
-              if (weeklyBucket) {
-                weeklyQuota = typeof weeklyBucket.remainingFraction === 'number' ? weeklyBucket.remainingFraction : 1.0;
-                weeklyResetTime = weeklyBucket.resetTime || null;
-                weeklyDesc = weeklyBucket.description || '';
-              }
-              if (fiveHourBucket) {
-                fiveHourQuota = typeof fiveHourBucket.remainingFraction === 'number' ? fiveHourBucket.remainingFraction : 1.0;
-                fiveHourResetTime = fiveHourBucket.resetTime || null;
-                fiveHourDesc = fiveHourBucket.description || '';
-              }
-            }
+            quotaOk = true;
+            quotaData = await quotaRes.json();
           }
         } catch (eQuota) {
           console.warn('[quota-poller] RetrieveUserQuotaSummary failed, falling back to clientModelConfigs:', eQuota);
         }
 
-        // Fallback to clientModelConfigs if RetrieveUserQuotaSummary didn't provide buckets
-        if (fiveHourResetTime === null && weeklyResetTime === null) {
-          const configs = u.cascadeModelConfigData?.clientModelConfigs || [];
-          const flashModel = configs.find(c => c.modelId && c.modelId.includes('flash') && c.quotaInfo && typeof c.quotaInfo.remainingFraction === 'number')
-                          || configs.find(c => c.quotaInfo && typeof c.quotaInfo.remainingFraction === 'number');
-          const weeklyModel = configs.find(c => c.modelId && (c.modelId.includes('claude') || c.modelId.includes('thinking') || c.modelId.includes('sonnet')) && c.quotaInfo && typeof c.quotaInfo.remainingFraction === 'number');
-
-          if (flashModel && flashModel.quotaInfo) {
-            fiveHourQuota = flashModel.quotaInfo.remainingFraction;
-            fiveHourResetTime = flashModel.quotaInfo.resetTime || null;
-          }
-          if (weeklyModel && weeklyModel.quotaInfo) {
-            weeklyQuota = weeklyModel.quotaInfo.remainingFraction;
-            weeklyResetTime = weeklyModel.quotaInfo.resetTime || null;
-          }
-        }
-
-        // Extract exact plan from Google RPC (e.g. Pro, Free, Teams)
-        const tier = u.planStatus?.planInfo?.teamsTier || '';
-        let plan = u.planStatus?.planInfo?.planName || '';
-        if (!plan) {
-          if (tier.includes('PRO') || tier.includes('PLUS')) plan = 'Pro';
-          else if (tier.includes('TEAMS')) plan = 'Teams';
-          else if (tier.includes('ENTERPRISE')) plan = 'Enterprise';
-          else plan = 'Free';
-        }
-
         return {
-          email: u.email || '',
-          name: u.name || '',
-          plan,
-          profilePictureUrl: u.profilePictureUrl || u.avatarUrl || u.picture || u.photoUrl || '',
-          fiveHourQuota,
-          fiveHourResetTime,
-          fiveHourDesc,
-          weeklyQuota,
-          weeklyResetTime,
-          weeklyDesc
+          _raw: true,
+          statusRes: { ok: statusRes.ok, status: statusRes.status, data: statusData },
+          quotaRes: { ok: quotaOk, data: quotaData }
         };
       } catch (e) {
         return { error: e.message };
       }
     })()`;
 
-      result = await cdp.evaluate(expr);
+      const evalRes = await cdp.evaluate(expr);
+      result = (evalRes && evalRes._raw)
+        ? parseQuotaResponses(evalRes.statusRes, evalRes.quotaRes)
+        : evalRes;
     }
     if (!result || result.error) {
       console.warn('[quota-poller] Live quota check returned error:', result?.error);
@@ -280,7 +254,12 @@ export async function fetchActiveQuota(cdp) {
         result.weeklyResetTime,
         result.fiveHourDesc,
         result.weeklyDesc,
-        false // session is active & valid
+        false, // session is active & valid
+        {
+          hasFiveHourLimit: result.hasFiveHourLimit,
+          tierId: result.tierId,
+          tierName: result.tierName
+        }
       );
     }
 
@@ -316,11 +295,18 @@ export async function getAllAccountsQuotaSummary(cdp) {
   let persistedResetChanged = false;
 
   const summary = profiles.map(p => {
-    // 5-Hour Limit
-    let fiveHourFraction = typeof p.fiveHourQuota === 'number' ? p.fiveHourQuota : (typeof p.lastQuota === 'number' ? p.lastQuota : 1.0);
-    let fiveHourReset = p.fiveHourResetTime || p.resetTime || null;
-    const fiveHourCountdown = calculateResetCountdown(fiveHourReset);
-    if (fiveHourCountdown.isExpired && fiveHourReset) {
+    const planLabel = p.plan || 'Free';
+    const hasFiveHourLimit = typeof p.hasFiveHourLimit === 'boolean'
+      ? p.hasFiveHourLimit
+      : !(planLabel.toLowerCase() === 'free' && !p.fiveHourResetTime && !p.fiveHourDesc);
+
+    // 5-Hour Limit (only applicable to tiers with a 5-hour rolling bucket)
+    let fiveHourFraction = hasFiveHourLimit
+      ? (typeof p.fiveHourQuota === 'number' ? p.fiveHourQuota : (typeof p.lastQuota === 'number' ? p.lastQuota : 1.0))
+      : null;
+    let fiveHourReset = hasFiveHourLimit ? (p.fiveHourResetTime || p.resetTime || null) : null;
+    const fiveHourCountdown = hasFiveHourLimit ? calculateResetCountdown(fiveHourReset) : { text: '', isExpired: true, minutesLeft: 0 };
+    if (hasFiveHourLimit && fiveHourCountdown.isExpired && fiveHourReset) {
       if (fiveHourFraction < 1.0) {
         fiveHourFraction = 1.0;
         p.fiveHourQuota = 1.0;
@@ -335,7 +321,7 @@ export async function getAllAccountsQuotaSummary(cdp) {
         persistedResetChanged = true;
       }
     }
-    const fiveHourPercent = Math.round(fiveHourFraction * 100);
+    const fiveHourPercent = hasFiveHourLimit ? Math.round(fiveHourFraction * 100) : null;
 
     // Weekly Limit
     let weeklyFraction = typeof p.weeklyQuota === 'number' ? p.weeklyQuota : 1.0;
@@ -362,8 +348,7 @@ export async function getAllAccountsQuotaSummary(cdp) {
     } else if (p.isActive) {
       status = 'active';
     } else if (
-      fiveHourPercent === 0 || 
-      (!fiveHourCountdown.isExpired && fiveHourPercent < 10) ||
+      (hasFiveHourLimit && (fiveHourPercent === 0 || (!fiveHourCountdown.isExpired && fiveHourPercent < 10))) ||
       weeklyPercent === 0 || 
       (!weeklyCountdown.isExpired && weeklyPercent < 10)
     ) {
@@ -376,14 +361,19 @@ export async function getAllAccountsQuotaSummary(cdp) {
       email: p.email,
       name: p.name || '',
       profilePictureUrl: p.profilePictureUrl || '',
-      plan: p.plan || 'Free',
+      plan: planLabel,
+      tierId: p.tierId || '',
+      tierName: p.tierName || '',
+      hasFiveHourLimit,
       isActive: !!p.isActive,
       // 5-Hour Limit properties
       fiveHourFraction,
       fiveHourPercent,
       fiveHourResetTime: fiveHourReset,
-      fiveHourCountdownText: (!fiveHourReset && fiveHourFraction < 1.0) ? 'Cached' : fiveHourCountdown.text,
-      fiveHourDesc: p.fiveHourDesc || '',
+      fiveHourCountdownText: !hasFiveHourLimit
+        ? ''
+        : ((!fiveHourReset && fiveHourFraction < 1.0) ? 'Cached' : fiveHourCountdown.text),
+      fiveHourDesc: hasFiveHourLimit ? (p.fiveHourDesc || '') : '',
       // Weekly Limit properties
       weeklyFraction,
       weeklyPercent,
@@ -391,9 +381,11 @@ export async function getAllAccountsQuotaSummary(cdp) {
       weeklyCountdownText: (!weeklyReset && weeklyFraction < 1.0) ? 'Cached' : weeklyCountdown.text,
       weeklyDesc: p.weeklyDesc || '',
       // Legacy backward-compatibility mappings
-      remainingFraction: fiveHourFraction,
-      remainingPercent: fiveHourPercent,
-      resetCountdownText: (!fiveHourReset && fiveHourFraction < 1.0) ? 'Cached' : fiveHourCountdown.text,
+      remainingFraction: hasFiveHourLimit ? fiveHourFraction : weeklyFraction,
+      remainingPercent: hasFiveHourLimit ? fiveHourPercent : weeklyPercent,
+      resetCountdownText: hasFiveHourLimit
+        ? ((!fiveHourReset && fiveHourFraction < 1.0) ? 'Cached' : fiveHourCountdown.text)
+        : ((!weeklyReset && weeklyFraction < 1.0) ? 'Cached' : weeklyCountdown.text),
       status: status
     };
   });

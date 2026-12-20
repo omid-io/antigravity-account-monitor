@@ -1,6 +1,6 @@
 {
   "name": "antigravity-account-monitor",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Antigravity Account Monitor — Live Quota Tracker, Offline Reset Countdowns & Official/Optional Account Switching for Google Antigravity",
   "main": "src/sidecar/index.js",
   "bin": {

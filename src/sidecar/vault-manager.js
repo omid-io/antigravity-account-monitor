@@ -314,7 +314,7 @@ export function snapshotCurrentSession(label) {
 /**
  * Updates profile metadata (e.g. quota, resetTime, plan, session status).
  */
-export function updateProfileQuota(email, quotaFraction, resetTime, planName, profilePictureUrl, name, weeklyQuota, weeklyResetTime, fiveHourDesc, weeklyDesc, needsRelogin) {
+export function updateProfileQuota(email, quotaFraction, resetTime, planName, profilePictureUrl, name, weeklyQuota, weeklyResetTime, fiveHourDesc, weeklyDesc, needsRelogin, meta = {}) {
   let index = listProfiles();
   let changed = false;
 
@@ -346,6 +346,8 @@ export function updateProfileQuota(email, quotaFraction, resetTime, planName, pr
       if (typeof quotaFraction === 'number') {
         p.lastQuota = quotaFraction;
         p.fiveHourQuota = quotaFraction;
+      } else if (quotaFraction === null) {
+        p.fiveHourQuota = null;
       }
       if (resetTime !== undefined) {
         p.resetTime = resetTime;
@@ -364,6 +366,15 @@ export function updateProfileQuota(email, quotaFraction, resetTime, planName, pr
         p.weeklyDesc = weeklyDesc;
       }
       if (planName) p.plan = planName;
+      if (meta && typeof meta.hasFiveHourLimit === 'boolean') {
+        p.hasFiveHourLimit = meta.hasFiveHourLimit;
+      }
+      if (meta && typeof meta.tierId === 'string') {
+        p.tierId = meta.tierId;
+      }
+      if (meta && typeof meta.tierName === 'string') {
+        p.tierName = meta.tierName;
+      }
       if (profilePictureUrl) p.profilePictureUrl = profilePictureUrl;
       if (name) p.name = name;
       if (p.isActive && isInstantSwapEnabled() && !hasSavedSession(p.id)) {
